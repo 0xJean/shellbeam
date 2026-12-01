@@ -544,11 +544,20 @@ pub(crate) fn bridge_counted(
     let mut remote_half_closed = false;
     let mut eof_sent = false;
     let mut buffer = [0u8; 16_384];
+    const BRIDGE_BACKOFF_MS: &[u64] = &[1, 2, 4, 8, 16, 25];
+    let mut backoff = super::pool::AdaptiveBackoff::new(BRIDGE_BACKOFF_MS);
     while !stop.load(Ordering::Relaxed) {
+        let mut progressed = false;
         if !local_eof && to_remote.len() < 65_536 {
             match socket.read(&mut buffer) {
-                Ok(0) => local_eof = true,
-                Ok(n) => to_remote.extend_from_slice(&buffer[..n]),
+                Ok(0) => {
+                    local_eof = true;
+                    progressed = true;
+                }
+                Ok(n) => {
+                    to_remote.extend_from_slice(&buffer[..n]);
+                    progressed = true;
+                }
                 Err(error) if would_block(&error) => {}
                 Err(_) => break,
             }
@@ -560,6 +569,9 @@ pub(crate) fn bridge_counted(
                         counters.add_out(n);
                     }
                     to_remote.drain(..n);
+                    if n > 0 {
+                        progressed = true;
+                    }
                 }
                 Err(error) if would_block(&error) => {}
                 Err(_) => break,
@@ -567,11 +579,20 @@ pub(crate) fn bridge_counted(
         }
         if local_eof && to_remote.is_empty() && !eof_sent {
             eof_sent = channel.send_eof().is_ok();
+            if eof_sent {
+                progressed = true;
+            }
         }
         if !remote_eof && to_local.len() < 65_536 {
             match channel.read(&mut buffer) {
-                Ok(0) => remote_eof = true,
-                Ok(n) => to_local.extend_from_slice(&buffer[..n]),
+                Ok(0) => {
+                    remote_eof = true;
+                    progressed = true;
+                }
+                Ok(n) => {
+                    to_local.extend_from_slice(&buffer[..n]);
+                    progressed = true;
+                }
                 Err(error) if would_block(&error) => {}
                 Err(_) => break,
             }
@@ -583,6 +604,9 @@ pub(crate) fn bridge_counted(
                         counters.add_in(n);
                     }
                     to_local.drain(..n);
+                    if n > 0 {
+                        progressed = true;
+                    }
                 }
                 Err(error) if would_block(&error) => {}
                 Err(_) => break,
@@ -591,11 +615,16 @@ pub(crate) fn bridge_counted(
         if remote_eof && to_local.is_empty() && !remote_half_closed {
             let _ = socket.shutdown(std::net::Shutdown::Write);
             remote_half_closed = true;
+            progressed = true;
         }
         if local_eof && to_remote.is_empty() && eof_sent && remote_eof && to_local.is_empty() {
             break;
         }
-        thread::sleep(Duration::from_millis(2));
+        if progressed {
+            backoff.reset();
+        } else {
+            thread::sleep(backoff.next_delay());
+        }
     }
     let _ = socket.shutdown(std::net::Shutdown::Both);
     let _ = channel.close();

@@ -662,6 +662,7 @@ pub async fn vault_unlock(
 #[tauri::command]
 pub fn vault_lock(
     state: tauri::State<'_, VaultState>,
+    ssh_pool: tauri::State<'_, crate::ssh::SshSessionPool>,
     vault_id: Option<String>,
 ) -> Result<VaultStatus, String> {
     let vid = ensure_vault_id(vault_id.as_deref());
@@ -673,6 +674,8 @@ pub fn vault_lock(
     state
         .session_generation
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    drop(guard);
+    ssh_pool.evict_vault(&vid);
     Ok(VaultStatus {
         initialized: true,
         unlocked: false,

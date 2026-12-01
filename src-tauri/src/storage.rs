@@ -330,6 +330,7 @@ pub fn clear_app_data(app: tauri::AppHandle) -> Result<(), String> {
     crate::data::sqlite_pool::invalidate_all();
     crate::sync::invalidate_sync_state_cache();
     crate::vault::secrets::invalidate_vault_file_cache();
+    app.state::<crate::ssh::SshSessionPool>().clear();
     let app_data_dir = app
         .path()
         .app_data_dir()
