@@ -38,6 +38,7 @@ function tokenize(input: string): { tokens: Token[]; dynamic: boolean } {
     if (!hasWord && (ch === '*' || ch === '?' || (ch === '[' && !/^(\s|$)/.test(input.slice(i + 1))))) dynamic = true
     if (ch === ' ' || ch === '\t') { flush(); continue }
     if (ch === '\n' || ch === ';') { flush(); tokens.push({ kind: 'op', value: ';' }); continue }
+    if (ch === '(' || ch === ')') { flush(); dynamic = true; tokens.push({ kind: 'op', value: ch }); continue }
     if (ch === '&' && input[i + 1] === '>') {
       flush(); const append = input[i + 2] === '>'; i += append ? 2 : 1
       tokens.push({ kind: 'redirect', value: append ? '&>>' : '&>' }); continue
@@ -231,12 +232,18 @@ function stripAwkLiterals(program: string): string | null {
       continue
     }
     // Regex literal `/.../` appears after regex/control/statement tokens, not after values (where `/` is division).
-    const regexAllowed = prevToken === '' || /^[~!(,;{[?:=+\-*%&|^<>]$/.test(prevToken) || /^(return|print|printf|if|while|else|do|in|and|or)$/.test(prevToken)
+    // Only true POSIX awk reserved keywords belong here (never `and`/`or`, which are ordinary identifiers in awk).
+    const regexAllowed = prevToken === '' || /^[~!(,;{[?:=+\-*%&|^<>]$/.test(prevToken) || /^(return|print|printf|if|while|else|do|in)$/.test(prevToken)
     if (ch === '/' && regexAllowed) {
       i += 1
       let inClass = false
       while (i < normalized.length) {
-        if (normalized[i] === '\\') { i += 2; continue }
+        if (normalized[i] === '\\') {
+          // POSIX awk/mawk treat `\` inside `[...]` literally whereas gawk escapes `\]`; fail closed on ambiguity.
+          if (inClass) return null
+          i += 2
+          continue
+        }
         if (normalized[i] === '[') inClass = true
         else if (normalized[i] === ']') inClass = false
         else if (normalized[i] === '/' && !inClass) break
@@ -424,18 +431,23 @@ const TRUSTED_PROGRAM_PATH = /^\/(usr\/(local\/)?)?s?bin\/[^/]+$/
 
 function classifySegment(words: string[]): CommandRisk {
   let i = 0
-  // Any assignment can steer a tool into running something (LESSOPEN, GIT_PAGER, LD_PRELOAD).
+  let end = words.length
+  // Any assignment or shell group wrapper can steer execution; stay conservative while still seeing destructive payloads.
   let uncertain = false
-  const skipAssignments = () => { while (i < words.length && ASSIGNMENT.test(words[i])) { i += 1; uncertain = true } }
+  while (i < end && words[i] === '{') { i += 1; uncertain = true }
+  while (end > i && words[end - 1] === '}') { end -= 1; uncertain = true }
+  const slice = i === 0 && end === words.length ? words : words.slice(i, end)
+  i = 0
+  const skipAssignments = () => { while (i < slice.length && ASSIGNMENT.test(slice[i])) { i += 1; uncertain = true } }
   skipAssignments()
   for (;;) {
-    const name = words[i]
-    if (name === undefined) return i === 0 ? 'read-only' : 'changes-state'
-    if (name === 'env' && i + 1 < words.length) {
+    const name = slice[i]
+    if (name === undefined) return i === 0 && !uncertain ? 'read-only' : 'changes-state'
+    if (name === 'env' && i + 1 < slice.length) {
       // env's own options are not modelled; still look through it for a destructive program.
       uncertain = true
       i += 1
-      while (i < words.length && words[i].startsWith('-')) i += 1
+      while (i < slice.length && slice[i].startsWith('-')) i += 1
       skipAssignments()
       continue
     }
@@ -444,24 +456,24 @@ function classifySegment(words: string[]): CommandRisk {
     i += 1
     if (name === 'watch') {
       // watch hands its words to a shell, so a word can hold a whole command.
-      while (i < words.length && words[i].startsWith('-')) { if (optsWithValue.has(words[i])) i += 1; i += 1 }
-      return classifyCommandRisk(words.slice(i).join(' ')) === 'destructive' ? 'destructive' : 'changes-state'
+      while (i < slice.length && slice[i].startsWith('-')) { if (optsWithValue.has(slice[i])) i += 1; i += 1 }
+      return classifyCommandRisk(slice.slice(i).join(' ')) === 'destructive' ? 'destructive' : 'changes-state'
     }
-    if (name === 'timeout' && words[i] && !words[i].startsWith('-')) { i += 1; continue }
-    if ((name === 'sudo' || name === 'doas') && words.slice(i).some((w) => w === '-s' || w === '-i' || w === '-e' || w === '--shell' || w === '--login' || w === '--edit')) return 'changes-state'
-    while (i < words.length && words[i].startsWith('-')) {
-      if (!SAFE_WRAPPER_FLAGS[name]?.has(words[i])) uncertain = true
-      if (words[i] === '--') { i += 1; break }
-      if (optsWithValue.has(words[i])) i += 1
+    if (name === 'timeout' && slice[i] && !slice[i].startsWith('-')) { i += 1; continue }
+    if ((name === 'sudo' || name === 'doas') && slice.slice(i).some((w) => w === '-s' || w === '-i' || w === '-e' || w === '--shell' || w === '--login' || w === '--edit')) return 'changes-state'
+    while (i < slice.length && slice[i].startsWith('-')) {
+      if (!SAFE_WRAPPER_FLAGS[name]?.has(slice[i])) uncertain = true
+      if (slice[i] === '--') { i += 1; break }
+      if (optsWithValue.has(slice[i])) i += 1
       i += 1
     }
     skipAssignments()
-    if (i >= words.length) return name === 'time' && !uncertain ? 'read-only' : 'changes-state'
+    if (i >= slice.length) return name === 'time' && !uncertain ? 'read-only' : 'changes-state'
   }
-  const program = words[i]
+  const program = slice[i]
   // A path can name any binary, whatever it is called; only system directories keep the tool's meaning.
   if (program.includes('/') && !TRUSTED_PROGRAM_PATH.test(program)) uncertain = true
-  const risk = classifyProgram(program.split('/').pop() ?? program, words.slice(i + 1))
+  const risk = classifyProgram(program.split('/').pop() ?? program, slice.slice(i + 1))
   return risk === 'read-only' && uncertain ? 'changes-state' : risk
 }
 

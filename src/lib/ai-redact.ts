@@ -15,6 +15,9 @@ const SECRET_NAME = String.raw`(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_
 /** Names that contain a secret word but hold no secret. */
 const NOT_SECRET = /^(?:old)?pwd$|^passwd$|^pass$|^token_?type$|^auth_?type$|^auth_?method$/i
 
+/** Double-quoted value that respects backslash escapes like `\"` and `\\` without truncating early. */
+const DQ_STRING = String.raw`"(?:\\[^\n]|[^"\\\n])*"`
+
 const rules: { pattern: RegExp; replace: (match: string, ...groups: string[]) => string }[] = [
   // PEM and OpenSSH private keys: keep the armour lines, drop the body.
   {
@@ -26,9 +29,18 @@ const rules: { pattern: RegExp; replace: (match: string, ...groups: string[]) =>
     pattern: /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):([^\s@/]+)@/gi,
     replace: (_m, prefix: string) => `${prefix}:${REDACTED}@`,
   },
-  // Authorization headers and bare bearer/basic tokens.
+  // Authorization headers (any casing of header or scheme, e.g. `Authorization: bearer ...` / `authorization: basic ...`).
   {
-    pattern: /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/g,
+    pattern: /\b((?:Proxy-)?Authorization[ \t]*[:=][ \t]*["']?(?:Bearer|Basic|Token)[ \t]+)(?!\[redacted\])([^\s"',;}\n]+)/gi,
+    replace: (_m, prefix: string) => `${prefix}${REDACTED}`,
+  },
+  // Bare bearer/basic/token credentials outside explicit Authorization headers.
+  {
+    pattern: /\b(Bearer|Basic|Token)[ \t]+[A-Za-z0-9._~+/=-]{8,}/g,
+    replace: (_m, scheme: string) => `${scheme} ${REDACTED}`,
+  },
+  {
+    pattern: /\b(bearer)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi,
     replace: (_m, scheme: string) => `${scheme} ${REDACTED}`,
   },
   // Well-known token formats, wherever they appear.
@@ -38,19 +50,19 @@ const rules: { pattern: RegExp; replace: (match: string, ...groups: string[]) =>
   },
   // Flags: --password=x, --token x, sshpass -p x, mysql -psecret, curl -u user:pass
   {
-    pattern: new RegExp(String.raw`(--[a-z0-9-]*${SECRET_NAME}[a-z0-9-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"']+)`, 'gi'),
+    pattern: new RegExp(String.raw`(--[a-z0-9-]*${SECRET_NAME}[a-z0-9-]*)(=|\s+)(${DQ_STRING}|'[^'\n]*'|[^\s"']+)`, 'gi'),
     replace: (_m, flag: string, sep: string) => `${flag}${sep}${REDACTED}`,
   },
   {
-    pattern: /(\bsshpass\s+-p\s*)("[^"]*"|'[^']*'|\S+)/g,
+    pattern: new RegExp(String.raw`(\bsshpass\s+-p\s*)(${DQ_STRING}|'[^'\n]*'|\S+)`, 'g'),
     replace: (_m, prefix: string) => `${prefix}${REDACTED}`,
   },
   {
-    pattern: /(\b(?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)("[^"]*"|'[^']*'|[^\s"']+)/g,
+    pattern: new RegExp(String.raw`(\b(?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)(${DQ_STRING}|'[^'\n]*'|[^\s"']+)`, 'g'),
     replace: (_m, prefix: string) => `${prefix}${REDACTED}`,
   },
   {
-    pattern: /(\bcurl\b[^\n]*?(?:\s(?:-u|--user)(?:=|\s+)|\s-u))(?:"([^":\n]+):([^"\n]*)"|'([^':\n]+):([^'\n]*)'|([^\s:"'=]+):([^\s"']+))/g,
+    pattern: /(\bcurl\b[^\n]*?(?:\s(?:-u|--user)(?:=|\s+)|\s-u))(?:"([^":\n]+):((?:\\[^\n]|[^"\\\n])*)"|'([^':\n]+):([^'\n]*)'|([^\s:"'=]+):([^\s"']+))/g,
     replace: (_m, prefix: string, dqUser?: string, _dqPass?: string, sqUser?: string, _sqPass?: string, bareUser?: string) => {
       if (dqUser !== undefined) return `${prefix}"${dqUser}:${REDACTED}"`
       if (sqUser !== undefined) return `${prefix}'${sqUser}:${REDACTED}'`
@@ -59,7 +71,7 @@ const rules: { pattern: RegExp; replace: (match: string, ...groups: string[]) =>
   },
   // Assignments and fields: DB_PASSWORD=x, "api_key": "x", token: x
   {
-    pattern: new RegExp(String.raw`(["']?)([A-Za-z0-9_.-]*${SECRET_NAME}[A-Za-z0-9_.-]*)\1(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;}"']+)`, 'gi'),
+    pattern: new RegExp(String.raw`(["']?)([A-Za-z0-9_.-]*${SECRET_NAME}[A-Za-z0-9_.-]*)\1(\s*[:=]\s*)(${DQ_STRING}|'[^'\n]*'|[^\s,;}"']+)`, 'gi'),
     replace: (match: string, quote: string, name: string, sep: string, value: string) => {
       // A header whose scheme is followed by an already masked token: `Authorization: Bearer [redacted]`.
       if (NOT_SECRET.test(name) || /^\[redacted\]/.test(value) || /^(?:Bearer|Basic|Token)$/i.test(value)) return match
