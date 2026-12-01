@@ -5,6 +5,7 @@ export interface LocalOpsDocument { vaultId: string; hostId: string; kind: Local
 interface Adapter { readCache: (vaultId: string, hostId: string) => unknown | null; writeCache: (vaultId: string, hostId: string, payload: unknown) => void }
 const adapters = new Map<LocalOpsDocumentKind, Adapter>()
 const revisions = new Map<string, number>()
+const appliedRevisions = new Map<string, number>()
 const authorityVersions = new Map<string, number>()
 const hydrated = new Set<string>()
 const queues = new Map<string, Promise<void>>()
@@ -22,12 +23,15 @@ export function localOpsPersistenceError(vaultId: string | undefined, hostId: st
 export function isLocalOpsHydrated(vaultId: string, hostId: string) { return !hasNativeLocalOps() || hydrated.has(scope(vaultId, hostId)) }
 export function applyLocalOpsDocument(row: LocalOpsDocument) {
   const id = key(row.vaultId, row.hostId, row.kind)
-  if (row.revision < (revisions.get(id) ?? 0)) return
-  if (row.revision !== revisions.get(id)) {
+  if (row.revision < (appliedRevisions.get(id) ?? 0)) return
+  if (row.revision !== appliedRevisions.get(id)) {
     adapters.get(row.kind)?.writeCache(row.vaultId, row.hostId, row.payload)
-    authorityVersions.set(id, (authorityVersions.get(id) ?? 0) + 1)
+    appliedRevisions.set(id, row.revision)
+    if (row.revision > (revisions.get(id) ?? 0)) {
+      authorityVersions.set(id, (authorityVersions.get(id) ?? 0) + 1)
+    }
   }
-  revisions.set(id, row.revision)
+  revisions.set(id, Math.max(revisions.get(id) ?? 0, row.revision))
   errors.delete(id)
   emit()
 }
@@ -47,6 +51,7 @@ export function queueLocalOpsMutation(
   const operation = previous.catch(() => undefined).then(async () => {
     const row = await mutate()
     if (row.revision > (revisions.get(id) ?? 0)) {
+      revisions.set(id, row.revision)
       authorityVersions.set(id, (authorityVersions.get(id) ?? 0) + 1)
       errors.delete(id)
     }
@@ -69,17 +74,19 @@ export function queueLocalOpsDocument(vaultId: string | undefined, hostId: strin
   const operation = previous.catch(() => undefined).then(async () => {
     if (!vault) throw new Error('LOCAL_OPS_VAULT_REQUIRED')
     if ((authorityVersions.get(id) ?? 0) !== expectedAuthority) return null
+    if ((revisions.get(id) ?? 0) > (appliedRevisions.get(id) ?? 0)) return null
     if (!revisions.has(id)) {
       const rows = await invoke<LocalOpsDocument[]>('local_ops_list', { query: { vaultId: vault, hostId, kind } })
       const existing = rows.find((row) => row.vaultId === vault && row.hostId === hostId && row.kind === kind)
       if (existing) { applyLocalOpsDocument(existing); throw new Error('LOCAL_OPS_RELOAD_REQUIRED') }
       revisions.set(id, 0)
+      appliedRevisions.set(id, 0)
     }
     try {
       const row = await invoke<LocalOpsDocument>('local_ops_upsert', { payload: { vaultId: vault, hostId, kind, payload, expectedRevision: revisions.get(id) ?? 0 } })
       // This write originated from the current cache, so keep live sustain
       // timers rather than hydrating the same document back into the renderer.
-      revisions.set(id, row.revision); errors.delete(id); emit()
+      revisions.set(id, row.revision); appliedRevisions.set(id, row.revision); errors.delete(id); emit()
       return row
     } catch (error) {
       if (String(error).includes('REVISION_CONFLICT')) {
@@ -122,7 +129,11 @@ export function hydrateLocalOpsHost(vaultId: string | undefined, hostId: string,
     }
     for (const [kind, adapter] of adapters) {
       if (available.has(kind)) continue
-      revisions.set(key(vault, hostId, kind), 0)
+      const k = key(vault, hostId, kind)
+      // Never clobber a revision that advanced via a concurrent write while `local_ops_list` was in flight.
+      if (revisions.has(k) || queues.has(k)) continue
+      revisions.set(k, 0)
+      appliedRevisions.set(k, 0)
       const cached = adapter.readCache(vault, hostId)
       if (cached !== null) await queueLocalOpsDocument(vault, hostId, kind, cached)
     }
@@ -132,4 +143,4 @@ export function hydrateLocalOpsHost(vaultId: string | undefined, hostId: string,
   void work.catch(() => undefined).finally(() => { if (hydrations.get(id) === work) hydrations.delete(id) })
   return work
 }
-export function resetLocalOpsPersistenceMemory() { revisions.clear(); authorityVersions.clear(); hydrated.clear(); queues.clear(); errors.clear(); hydrations.clear() }
+export function resetLocalOpsPersistenceMemory() { revisions.clear(); appliedRevisions.clear(); authorityVersions.clear(); hydrated.clear(); queues.clear(); errors.clear(); hydrations.clear() }

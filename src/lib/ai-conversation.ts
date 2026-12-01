@@ -353,6 +353,37 @@ function hasShortFlag(args: string[], flag: string): boolean {
   return args.some((arg) => /^-[^-]/.test(arg) && arg.slice(1).includes(flag))
 }
 
+const SILENT_WRAPPERS: Record<string, Set<string>> = {
+  time: new Set(['-f', '-o']),
+  nice: new Set(['-n']),
+  ionice: new Set(['-c', '-n', '-p']),
+  timeout: new Set(['-s', '-k', '--signal', '--kill-after']),
+}
+
+function unwrapSilentSegment(words: string[]): { prog: string; args: string[] } | null {
+  let i = 0
+  const skipAssignments = () => {
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i += 1
+  }
+  skipAssignments()
+  while (i < words.length) {
+    const prog = (words[i] ?? '').split('/').pop() ?? ''
+    if (!prog || SHELL_STATE_OR_TTY.has(prog) || prog === 'env') return null
+    const optsWithValue = SILENT_WRAPPERS[prog]
+    if (!optsWithValue) return { prog, args: words.slice(i + 1) }
+    i += 1
+    while (i < words.length && words[i].startsWith('-')) {
+      if (words[i] === '--') { i += 1; break }
+      if (optsWithValue.has(words[i])) i += 1
+      i += 1
+    }
+    if (prog === 'timeout' && i < words.length && !words[i].startsWith('-')) i += 1
+    skipAssignments()
+    if (i >= words.length) return prog === 'time' ? { prog: 'time', args: [] } : null
+  }
+  return null
+}
+
 /**
  * Whether a command is safe and bounded for silent non-interactive SSH exec:
  * strictly read-only, independent of interactive shell state (cd/pwd/history),
@@ -363,9 +394,9 @@ export function canRunSilently(command: string): boolean {
   const segments = splitCommandSegments(command)
   if (segments.length === 0) return false
   for (const words of segments) {
-    const prog = (words[0] ?? '').split('/').pop() ?? ''
-    const args = words.slice(1)
-    if (!prog || SHELL_STATE_OR_TTY.has(prog)) return false
+    const unwrapped = unwrapSilentSegment(words)
+    if (!unwrapped) return false
+    const { prog, args } = unwrapped
     if (prog === 'top' && !hasShortFlag(args, 'b') && !hasShortFlag(args, 'l')) return false
     if (prog === 'tail' && (hasShortFlag(args, 'f') || hasShortFlag(args, 'F') || args.some((a) => a === '--follow' || a.startsWith('--follow=')))) return false
     if (prog === 'journalctl' && (hasShortFlag(args, 'f') || args.includes('--follow'))) return false

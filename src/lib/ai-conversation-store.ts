@@ -151,14 +151,22 @@ export async function loadConversationBookState(vaultId: string, key: string): P
       return book ? { status: 'ok', book } : { status: 'empty' }
     } catch { return { status: 'error' } }
   }
-  const legacy = read(LEGACY_CONVERSATION_PREFIX + key)
-  if (!legacy) return { status: 'empty' }
-  const book = parseThreadBook(legacy)
-  await queue(key, async () => {
-    if (book && !read(SEALED_PREFIX + key)) await writeSealedBook(vaultId, key, book)
+  if (!read(LEGACY_CONVERSATION_PREFIX + key)) return { status: 'empty' }
+  const migrated = await queue<LoadBookResult>(key, async () => {
+    const latestSealed = read(SEALED_PREFIX + key)
+    if (latestSealed) {
+      const opened = parseThreadBook(await vaultOpenData(PURPOSE, key, latestSealed, vaultId))
+      remove(LEGACY_CONVERSATION_PREFIX + key)
+      return opened ? { status: 'ok', book: opened } : { status: 'empty' }
+    }
+    const latestLegacy = read(LEGACY_CONVERSATION_PREFIX + key)
+    if (!latestLegacy) return { status: 'empty' }
+    const book = parseThreadBook(latestLegacy)
+    if (book) await writeSealedBook(vaultId, key, book)
     remove(LEGACY_CONVERSATION_PREFIX + key)
+    return book ? { status: 'ok', book } : { status: 'empty' }
   })
-  return book ? { status: 'ok', book } : { status: 'empty' }
+  return migrated ?? { status: 'error' }
 }
 
 /** Load all saved threads for this Vault and host, migrating legacy plain-text or v1 sealed data. */
@@ -200,10 +208,12 @@ export function saveConversationThread(
     let forked = targetId !== threadId
     const prev = existing.find((t) => t.id === targetId)
 
-    // Detect sibling-panel divergence on the same thread and preserve both branches.
-    if (!forked && prev && expectedRevision !== undefined) {
+    // Detect sibling-panel divergence on the same thread (or on an already-cached fork) and preserve both branches.
+    if (prev && expectedRevision !== undefined) {
       const currentRev = threadRevision(prev)
-      const modifiedBySibling = currentRev !== expectedRevision && (!clientId || prev.lastWriterId !== clientId)
+      const modifiedBySibling = forked
+        ? Boolean(clientId && prev.lastWriterId && prev.lastWriterId !== clientId)
+        : (currentRev !== expectedRevision && (!clientId || prev.lastWriterId !== clientId))
       if (modifiedBySibling) {
         if (!kept.length) {
           // Do not let a stale clear wipe replies added by a sibling terminal.
@@ -226,7 +236,6 @@ export function saveConversationThread(
       return { book: latest, threadId: targetId, revision: 0, forked: false }
     }
 
-    remove(LEGACY_CONVERSATION_PREFIX + key)
     const nextRevision = targetPrev ? threadRevision(targetPrev) + 1 : 1
     const nextThreads = kept.length
       ? [
@@ -250,9 +259,11 @@ export function saveConversationThread(
             : nextThreads[0].id)
       const nextBook: StoredThreadBook = { version: 2, activeId, threads: nextThreads }
       await writeSealedBook(vaultId, key, nextBook)
+      remove(LEGACY_CONVERSATION_PREFIX + key)
       return { book: nextBook, threadId: targetId, revision: kept.length ? nextRevision : 0, forked }
     }
     remove(SEALED_PREFIX + key)
+    remove(LEGACY_CONVERSATION_PREFIX + key)
     return { book: null, threadId: targetId, revision: 0, forked: false }
   })
 }
@@ -264,7 +275,6 @@ export function deleteConversationThread(
 ): Promise<StoredThreadBook | null | undefined> {
   return queue(key, async () => {
     const { book: latest } = await readStoredBook(vaultId, key)
-    remove(LEGACY_CONVERSATION_PREFIX + key)
     const remaining = (latest?.threads ?? []).filter((t) => t.id !== threadId)
     if (remaining.length) {
       const activeId = latest?.activeId && latest.activeId !== threadId && remaining.some((t) => t.id === latest.activeId)
@@ -272,9 +282,11 @@ export function deleteConversationThread(
         : remaining[0].id
       const nextBook: StoredThreadBook = { version: 2, activeId, threads: remaining }
       await writeSealedBook(vaultId, key, nextBook)
+      remove(LEGACY_CONVERSATION_PREFIX + key)
       return nextBook
     }
     remove(SEALED_PREFIX + key)
+    remove(LEGACY_CONVERSATION_PREFIX + key)
     return null
   })
 }

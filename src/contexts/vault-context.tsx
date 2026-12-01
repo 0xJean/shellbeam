@@ -20,6 +20,28 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 const VAULT_AUTO_LOCK_MINUTES_KEY = 'shellbeam.vaultAutoLockMinutes'
 const SECURITY_EVENTS_KEY = 'shellbeam.securityEvents'
+const EMPTY_VAULT_KEYS: string[] = []
+
+function readPersistedAutoLockMinutes(): number {
+  try {
+    const persisted = localStorage.getItem(VAULT_AUTO_LOCK_MINUTES_KEY)
+    const parsed = persisted ? Number(persisted) : NaN
+    if (Number.isFinite(parsed)) return Math.max(1, Math.min(120, Math.floor(parsed)))
+  } catch { /* ignore storage access errors */ }
+  return 10
+}
+
+function readPersistedSecurityEvents(): SecurityEvent[] {
+  try {
+    const persisted = localStorage.getItem(SECURITY_EVENTS_KEY)
+    if (!persisted) return []
+    const arr = JSON.parse(persisted) as SecurityEvent[]
+    if (Array.isArray(arr)) {
+      return arr.filter((i) => i && typeof i.id === 'string' && typeof i.message === 'string').slice(-120)
+    }
+  } catch { /* ignore storage parse errors */ }
+  return []
+}
 
 interface VaultContextValue {
   activeVaultId: string
@@ -70,7 +92,12 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
   const activeVaultScope = useRef({ id: DEFAULT_VAULT_ID })
   const providerAlive = useRef(true)
   const setActiveVaultId = useCallback((id: string) => {
-    if (activeVaultScope.current.id !== id) activeVaultScope.current = { id }
+    if (activeVaultScope.current.id !== id) {
+      activeVaultScope.current = { id }
+      if (sessionPasswordRef.current.vaultId !== id) {
+        sessionPasswordRef.current = { vaultId: id, password: '' }
+      }
+    }
     setActiveVaultIdState(id)
   }, [])
   const captureVaultScope = useCallback(() => {
@@ -80,17 +107,22 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
     return () => providerAlive.current && scope.id === activeVaultId && activeVaultScope.current === scope
   }, [activeVaultId])
   const [vaults, setVaults] = useState<VaultMeta[]>([])
-  const [vaultStatusState, setVaultStatusState] = useState<VaultStatus | null>(null)
-  const [vaultKeys, setVaultKeys] = useState<string[]>([])
+  const [vaultStatusRecord, setVaultStatusRecord] = useState<{ vaultId: string; status: VaultStatus } | null>(null)
+  const [vaultKeysRecord, setVaultKeysRecord] = useState<{ vaultId: string; keys: string[] }>({
+    vaultId: DEFAULT_VAULT_ID,
+    keys: EMPTY_VAULT_KEYS,
+  })
+  const vaultStatusState = vaultStatusRecord && vaultStatusRecord.vaultId === activeVaultId ? vaultStatusRecord.status : null
+  const vaultKeys = vaultKeysRecord.vaultId === activeVaultId ? vaultKeysRecord.keys : EMPTY_VAULT_KEYS
   const [vaultBusy, setVaultBusy] = useState(false)
-  const [vaultAutoLockMinutes, setVaultAutoLockMinutes] = useState(10)
+  const [vaultAutoLockMinutes, setVaultAutoLockMinutes] = useState<number>(readPersistedAutoLockMinutes)
   const [vaultLastActivityAt, setVaultLastActivityAt] = useState(Date.now())
-  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([])
+  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>(readPersistedSecurityEvents)
   const vaultAutoLockingRef = useRef(false)
 
   const [showBiometricOptIn, setShowBiometricOptIn] = useState(false)
   const biometricOptInPasswordRef = useRef('')
-  const sessionPasswordRef = useRef('')
+  const sessionPasswordRef = useRef<{ vaultId: string; password: string }>({ vaultId: DEFAULT_VAULT_ID, password: '' })
   // Locked during this session: the gate covers the app and waits for an explicit unlock.
   const [lockHeld, setLockHeld] = useState(false)
 
@@ -126,13 +158,16 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
     if (scope.id !== activeVaultId) return
     const st = await vaultStatus(activeVaultId)
     if (activeVaultScope.current !== scope) return
-    setVaultStatusState(st)
+    if (!st.unlocked && sessionPasswordRef.current.vaultId === activeVaultId) {
+      sessionPasswordRef.current = { vaultId: activeVaultId, password: '' }
+    }
+    setVaultStatusRecord({ vaultId: activeVaultId, status: st })
     if (st.initialized) {
       const keys = await vaultListSecretKeys(activeVaultId)
       if (activeVaultScope.current !== scope) return
-      setVaultKeys(keys)
+      setVaultKeysRecord({ vaultId: activeVaultId, keys })
     } else {
-      setVaultKeys([])
+      setVaultKeysRecord({ vaultId: activeVaultId, keys: EMPTY_VAULT_KEYS })
     }
   }, [activeVaultId])
 
@@ -149,7 +184,7 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
       await vaultInitialize(password, activeVaultId)
     }
     await refreshVault()
-    sessionPasswordRef.current = password
+    sessionPasswordRef.current = { vaultId: activeVaultId, password }
     touchVaultActivity(wasInitialized ? 'Vault unlocked.' : 'Vault initialized and unlocked.')
     return !wasInitialized
   }, [activeVaultId, refreshVault, touchVaultActivity, vaultStatusState?.initialized])
@@ -172,28 +207,12 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
   useEffect(() => { void refreshVault() }, [refreshVault])
 
   useEffect(() => {
-    localStorage.setItem(VAULT_AUTO_LOCK_MINUTES_KEY, String(vaultAutoLockMinutes))
+    try { localStorage.setItem(VAULT_AUTO_LOCK_MINUTES_KEY, String(vaultAutoLockMinutes)) } catch { /* ignore */ }
   }, [vaultAutoLockMinutes])
 
   useEffect(() => {
-    localStorage.setItem(SECURITY_EVENTS_KEY, JSON.stringify(securityEvents.slice(-120)))
+    try { localStorage.setItem(SECURITY_EVENTS_KEY, JSON.stringify(securityEvents.slice(-120))) } catch { /* ignore */ }
   }, [securityEvents])
-
-  useEffect(() => {
-    const persistedMinutes = localStorage.getItem(VAULT_AUTO_LOCK_MINUTES_KEY)
-    const parsed = persistedMinutes ? Number(persistedMinutes) : NaN
-    if (Number.isFinite(parsed)) setVaultAutoLockMinutes(Math.max(1, Math.min(120, Math.floor(parsed))))
-
-    const persistedEvents = localStorage.getItem(SECURITY_EVENTS_KEY)
-    if (persistedEvents) {
-      try {
-        const arr = JSON.parse(persistedEvents) as SecurityEvent[]
-        if (Array.isArray(arr)) {
-          setSecurityEvents(arr.filter((i) => i && typeof i.id === 'string' && typeof i.message === 'string').slice(-120))
-        }
-      } catch { /* ignore */ }
-    }
-  }, [])
 
   useEffect(() => {
     if (!vaultStatusState?.unlocked) return
@@ -207,7 +226,7 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
           setLockHeld(true)
           await vaultLock(activeVaultId)
           await refreshVault()
-          sessionPasswordRef.current = ''
+          sessionPasswordRef.current = { vaultId: activeVaultId, password: '' }
           appendSecurityEvent('warn', `Vault auto-locked after ${vaultAutoLockMinutes} minute(s) of inactivity.`)
           setOutput('Vault auto-locked due to inactivity.')
         } catch (error) {
@@ -247,7 +266,7 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
       setLockHeld(true)
       await vaultLock(activeVaultId)
       await refreshVault()
-      sessionPasswordRef.current = ''
+      sessionPasswordRef.current = { vaultId: activeVaultId, password: '' }
       appendSecurityEvent('info', 'Vault locked manually.')
       setOutput('Vault locked.')
     } catch (error) { setLockHeld(false); setOutput(String(error)) } finally { setVaultBusy(false) }
@@ -339,7 +358,7 @@ export function VaultProvider({ children, setOutput }: { children: ReactNode; se
   const value = useMemo(() => ({
     activeVaultId, setActiveVaultId, vaults, vaultStatusState, vaultKeys, vaultBusy,
     vaultAutoLockMinutes, vaultLastActivityAt, securityEvents,
-    sessionPassword: sessionPasswordRef.current,
+    sessionPassword: sessionPasswordRef.current.vaultId === activeVaultId ? sessionPasswordRef.current.password : '',
     captureVaultScope, refreshVault, refreshVaults,
     handleInitialize, handleUnlock, handleLock,
     handleSaveSecret, handleLoadSecret, handleRevealSecret, handleDeleteSecret,
