@@ -997,6 +997,311 @@ fn mcp_operation_error(output: &Value, tool: &str) -> (Option<String>, Option<St
     )
 }
 
+/// Preloaded, indexed vault-wide monitoring & inventory cache used by multi-host MCP
+/// queries (`list_servers`, `get_workspace_snapshot`) to eliminate N*(~10) SQLite opens
+/// and O(N^2) full-table scans.
+struct McpVaultBatch {
+    now: i64,
+    monitor_by_key: HashMap<String, server_monitor::ServerMonitorLatest>,
+    enabled_integrations: Vec<komari::KomariIntegration>,
+    komari_snapshots_by_host: HashMap<String, Vec<komari_persistence::KomariSnapshot>>,
+    probe_snapshots_by_host: HashMap<String, Vec<probe_persistence::ProbeSnapshotRecord>>,
+    komari_mappings_by_host: HashMap<String, Vec<komari_persistence::KomariMapping>>,
+    komari_sync_states: Vec<komari_persistence::KomariSyncState>,
+    agents_by_host: HashMap<String, Vec<shellbeam_agent::ShellbeamAgentRecord>>,
+}
+
+impl McpVaultBatch {
+    fn load(app: &tauri::AppHandle, vault_id: &str) -> Result<Self, String> {
+        let now = now_unix_ms();
+        let monitor_rows = server_monitor::list_server_monitor_latest(
+            app.clone(),
+            Some(vec![vault_id.to_string()]),
+        )?;
+        let mut monitor_by_key = HashMap::with_capacity(monitor_rows.len());
+        for entry in monitor_rows {
+            monitor_by_key.insert(entry.host_key.clone(), entry);
+        }
+
+        let integrations = komari::list_komari_integrations(app.clone(), vault_id.to_string())?;
+        let enabled_integrations: Vec<_> = integrations
+            .into_iter()
+            .filter(|integration| integration.enabled)
+            .collect();
+        let enabled_ids: HashSet<String> = enabled_integrations
+            .iter()
+            .map(|integration| integration.id.clone())
+            .collect();
+
+        let mut komari_snapshots_by_host: HashMap<String, Vec<komari_persistence::KomariSnapshot>> =
+            HashMap::new();
+        if !enabled_ids.is_empty() {
+            for record in komari_persistence::list_komari_snapshots(app.clone(), None)? {
+                if enabled_ids.contains(&record.integration_id)
+                    && freshness::matches_scope(
+                        &record.snapshot,
+                        "komari",
+                        &record.integration_id,
+                        &record.host_id,
+                    )
+                {
+                    komari_snapshots_by_host
+                        .entry(record.host_id.clone())
+                        .or_default()
+                        .push(record);
+                }
+            }
+        }
+
+        let mut probe_snapshots_by_host: HashMap<
+            String,
+            Vec<probe_persistence::ProbeSnapshotRecord>,
+        > = HashMap::new();
+        for record in probe_persistence::list_probe_snapshots(
+            app.clone(),
+            Some(probe_persistence::ProbeSnapshotQuery {
+                vault_id: Some(vault_id.to_string()),
+                provider_kind: None,
+                provider_id: None,
+                host_id: None,
+            }),
+        )? {
+            if freshness::matches_scope(
+                &record.snapshot,
+                &record.provider_kind,
+                &record.provider_id,
+                &record.host_id,
+            ) {
+                probe_snapshots_by_host
+                    .entry(record.host_id.clone())
+                    .or_default()
+                    .push(record);
+            }
+        }
+
+        let mut komari_mappings_by_host: HashMap<String, Vec<komari_persistence::KomariMapping>> =
+            HashMap::new();
+        if !enabled_ids.is_empty() {
+            for mapping in komari_persistence::list_komari_mappings(app.clone(), None)? {
+                if enabled_ids.contains(&mapping.integration_id) {
+                    komari_mappings_by_host
+                        .entry(mapping.host_id.clone())
+                        .or_default()
+                        .push(mapping);
+                }
+            }
+        }
+
+        let mut komari_sync_states = Vec::with_capacity(enabled_integrations.len());
+        for integration in &enabled_integrations {
+            if let Some(state) =
+                komari_persistence::get_komari_sync_state(app.clone(), integration.id.clone())?
+            {
+                komari_sync_states.push(state);
+            }
+        }
+
+        let mut agents_by_host: HashMap<String, Vec<shellbeam_agent::ShellbeamAgentRecord>> =
+            HashMap::new();
+        for agent in
+            shellbeam_agent::list_shellbeam_agents(app.clone(), Some(vault_id.to_string()), None)?
+        {
+            agents_by_host
+                .entry(agent.host_id.clone())
+                .or_default()
+                .push(agent);
+        }
+
+        Ok(Self {
+            now,
+            monitor_by_key,
+            enabled_integrations,
+            komari_snapshots_by_host,
+            probe_snapshots_by_host,
+            komari_mappings_by_host,
+            komari_sync_states,
+            agents_by_host,
+        })
+    }
+
+    fn latest_for(&self, client: &Client, host: &HostProfile) -> Result<Value, String> {
+        let key = server_monitor::scoped_host_key(&client.vault_id, &host.id);
+        let Some(entry) = self.monitor_by_key.get(&key) else {
+            return Ok(Value::Null);
+        };
+        if entry.host_address != host.address
+            || entry.port != host.port
+            || entry.username != host.username
+        {
+            return Ok(Value::Null);
+        }
+        let mut result = entry.clone();
+        if matches!(result.status.as_str(), "online" | "checking")
+            && result
+                .last_success_at
+                .is_some_and(|time| self.now.saturating_sub(time) > 300_000)
+        {
+            result.status = "stale".into();
+        }
+        // Backend error strings may mention credential references; do not export them.
+        result.error = None;
+        serde_json::to_value(result).map_err(|e| e.to_string())
+    }
+
+    fn komari_probe_state_for(
+        &self,
+        app: &tauri::AppHandle,
+        client: &Client,
+        host: &HostProfile,
+    ) -> Result<Value, String> {
+        let snapshots = self
+            .komari_snapshots_by_host
+            .get(&host.id)
+            .map(|records| {
+                records
+                    .iter()
+                    .map(|record| {
+                        let mut snapshot = record.snapshot.clone();
+                        let expired =
+                            freshness::refresh_snapshot(&mut snapshot, record.expires_at, self.now);
+                        let recovery_state = probe_recovery_state(&snapshot, expired);
+                        json!({
+                            "integrationId": record.integration_id,
+                            "nodeId": record.node_id,
+                            "hostId": record.host_id,
+                            "sampledAt": record.sampled_at,
+                            "receivedAt": record.received_at,
+                            "expiresAt": freshness::primary_deadline(&snapshot),
+                            "expired": expired,
+                            "expiryReason": freshness::expiry_reason(expired),
+                            "recoveryState": recovery_state,
+                            "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
+                            "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
+                            "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
+                            "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
+                            "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
+                            "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
+                            "alerts": snapshot.get("alerts").cloned().unwrap_or(Value::Null),
+                            "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let probe_snapshots = self
+            .probe_snapshots_by_host
+            .get(&host.id)
+            .map(|records| {
+                records
+                    .iter()
+                    .map(|record| {
+                        let mut snapshot = record.snapshot.clone();
+                        let expired =
+                            freshness::refresh_snapshot(&mut snapshot, record.expires_at, self.now);
+                        let recovery_state = probe_recovery_state(&snapshot, expired);
+                        json!({
+                            "vaultId": record.vault_id,
+                            "providerKind": record.provider_kind,
+                            "providerId": record.provider_id,
+                            "hostId": record.host_id,
+                            "sampledAt": record.sampled_at,
+                            "receivedAt": record.received_at,
+                            "expiresAt": freshness::primary_deadline(&snapshot),
+                            "expired": expired,
+                            "expiryReason": freshness::expiry_reason(expired),
+                            "recoveryState": recovery_state,
+                            "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
+                            "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
+                            "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
+                            "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
+                            "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
+                            "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
+                            "inventory": snapshot.get("inventory").cloned().unwrap_or(Value::Null),
+                            "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let mappings = self
+            .komari_mappings_by_host
+            .get(&host.id)
+            .map(|rows| {
+                rows.iter()
+                    .map(|mapping| {
+                        json!({
+                            "integrationId": mapping.integration_id,
+                            "hostId": mapping.host_id,
+                            "nodeId": mapping.node_id,
+                            "source": mapping.source,
+                            "confidence": mapping.confidence,
+                            "updatedAt": mapping.updated_at,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let mapped_nodes = mappings
+            .iter()
+            .filter_map(|mapping| mapping["nodeId"].as_str().map(str::to_owned))
+            .collect::<HashSet<_>>();
+
+        let sync = self
+            .komari_sync_states
+            .iter()
+            .map(|state| {
+                let stale = self.now.saturating_sub(state.last_synced_at) > state.ttl_ms.max(0);
+                let alert_state = state
+                    .alert_summary
+                    .clone()
+                    .map(|summary| scoped_komari_alert_state(summary, &host.id, &mapped_nodes))
+                    .unwrap_or(Value::Null);
+                json!({
+                    "integrationId": state.integration_id,
+                    "lastSyncedAt": state.last_synced_at,
+                    "ttlMs": state.ttl_ms,
+                    "updatedAt": state.updated_at,
+                    "stale": stale,
+                    "alertState": alert_state,
+                })
+            })
+            .collect::<Vec<_>>();
+
+        let probe = store::read_probe(app, &client.vault_id, &host.id, &policy::identity(host))?
+            .unwrap_or(Value::Null);
+        let agents = self
+            .agents_by_host
+            .get(&host.id)
+            .cloned()
+            .unwrap_or_default();
+
+        Ok(json!({
+            "integrations": self
+                .enabled_integrations
+                .iter()
+                .map(|integration| json!({
+                    "id": integration.id,
+                    "name": integration.name,
+                    "enabled": integration.enabled,
+                    "updatedAt": integration.updated_at,
+                }))
+                .collect::<Vec<_>>(),
+            "snapshots": snapshots,
+            "probeSnapshots": probe_snapshots,
+            "mappings": mappings,
+            "sync": sync,
+            "probe": {
+                "latestMcpProbe": probe,
+                "shellbeamAgents": agents,
+            },
+            "observedAt": self.now,
+        }))
+    }
+}
+
 fn latest(app: &tauri::AppHandle, client: &Client, host: &HostProfile) -> Result<Value, String> {
     let now = now_unix_ms();
     let result = server_monitor::list_server_monitor_latest(
@@ -1653,21 +1958,25 @@ fn call(app: &tauri::AppHandle, client: &Client, tool: &str, args: Value) -> Res
             .collect();
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         let limit = args["limit"].as_u64().unwrap_or(50) as usize;
-        let mut items = Vec::new();
-        for host in hosts.iter().skip(offset).take(limit) {
+        let page: Vec<_> = hosts.iter().skip(offset).take(limit).copied().collect();
+        let batch = if page.iter().any(|host| client.authorize_host(host).is_ok()) {
+            Some(McpVaultBatch::load(app, &client.vault_id)?)
+        } else {
+            None
+        };
+        let mut items = Vec::with_capacity(page.len());
+        for host in page {
             let mut item = public_host(host, client);
-            item["canConnect"] = json!(
-                vault_unlocked
-                    && item["connectionSupported"] == true
-                    && item["authorizationValid"] == true
-            );
-            item["monitor"] = if client.authorize_host(host).is_ok() {
-                latest(app, client, host)?
+            let authorized = item["authorizationValid"] == true;
+            item["canConnect"] =
+                json!(vault_unlocked && item["connectionSupported"] == true && authorized);
+            item["monitor"] = if let (true, Some(batch)) = (authorized, batch.as_ref()) {
+                batch.latest_for(client, host)?
             } else {
                 Value::Null
             };
-            if client.authorize_host(host).is_ok() {
-                item["probeState"] = komari_probe_state(app, client, host)?;
+            if let (true, Some(batch)) = (authorized, batch.as_ref()) {
+                item["probeState"] = batch.komari_probe_state_for(app, client, host)?;
             }
             items.push(item);
         }
@@ -1920,29 +2229,61 @@ fn workspace_snapshot(
         .collect::<Vec<_>>();
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;
     let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 100) as usize;
-    let inventory = workspace_inventory::list_workspace_inventory_snapshots(
-        app.clone(),
-        Some(vec![client.vault_id.clone()]),
-    )?;
-    let mut servers = Vec::new();
+    let inventory_by_key: HashMap<String, workspace_inventory::WorkspaceInventorySnapshot> =
+        workspace_inventory::list_workspace_inventory_snapshots(
+            app.clone(),
+            Some(vec![client.vault_id.clone()]),
+        )?
+        .into_iter()
+        .map(|entry| (entry.host_key.clone(), entry))
+        .collect();
+    let page: Vec<_> = authorized
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .copied()
+        .collect();
+    let batch = if !page.is_empty() {
+        Some(McpVaultBatch::load(app, &client.vault_id)?)
+    } else {
+        None
+    };
+    let mut deployments_by_host: HashMap<String, Vec<Value>> = HashMap::new();
+    if !page.is_empty() {
+        for dep in store::list_project_deployments(app, &client.id, None)? {
+            if let Some(hid) = dep["hostId"].as_str() {
+                deployments_by_host
+                    .entry(hid.to_string())
+                    .or_default()
+                    .push(dep);
+            }
+        }
+    }
+    let mut servers = Vec::with_capacity(page.len());
     let mut warnings = Vec::new();
     if !vault_unlocked {
         warnings.push("vault_locked: cached observations are available; remote operations require unlocking the Vault".to_string());
     }
-    for host in authorized.iter().skip(offset).take(limit) {
+    for host in page {
         let server = public_host(host, client);
-        let monitor = latest(app, client, host)?;
-        let cached_inventory = inventory
-            .iter()
-            .find(|entry| {
-                entry.host_key == server_monitor::scoped_host_key(&client.vault_id, &host.id)
-                    && entry.host_address == host.address
+        let monitor = batch
+            .as_ref()
+            .expect("batch loaded for non-empty page")
+            .latest_for(client, host)?;
+        let scoped_key = server_monitor::scoped_host_key(&client.vault_id, &host.id);
+        let cached_inventory = inventory_by_key
+            .get(&scoped_key)
+            .filter(|entry| {
+                entry.host_address == host.address
                     && entry.username == host.username
                     && entry.port == host.port
             })
             .cloned();
-        let probe_state = komari_probe_state(app, client, host)?;
-        let deployments = store::list_project_deployments(app, &client.id, Some(&host.id))?;
+        let probe_state = batch
+            .as_ref()
+            .expect("batch loaded for non-empty page")
+            .komari_probe_state_for(app, client, host)?;
+        let deployments = deployments_by_host.remove(&host.id).unwrap_or_default();
         let mut host_warnings = Vec::new();
         if monitor.is_null() {
             host_warnings.push("monitor_missing".to_string());

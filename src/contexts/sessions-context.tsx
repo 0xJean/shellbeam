@@ -148,17 +148,19 @@ function shouldIgnoreSettledBrowserLoadEvent(
   )
 }
 
-function trimInteractiveOutputChunks(chunks: InteractiveOutputChunk[]) {
+// eslint-disable-next-line react-refresh/only-export-components -- Pure replay trimmer exported for property testing.
+export function trimInteractiveOutputChunks(chunks: InteractiveOutputChunk[]) {
   let totalChars = 0
   const retained: InteractiveOutputChunk[] = []
 
+  // Push in reverse order and reverse once at the end: O(K) instead of O(K^2) unshift().
   for (let i = chunks.length - 1; i >= 0; i -= 1) {
     const chunk = chunks[i]
     const chunkChars = chunk.data.length
     if (retained.length >= INTERACTIVE_OUTPUT_MAX_CHUNKS) break
     if (totalChars + chunkChars > INTERACTIVE_OUTPUT_MAX_CHARS) {
       if (retained.length === 0) {
-        retained.unshift({
+        retained.push({
           ...chunk,
           data: chunk.data.slice(-INTERACTIVE_OUTPUT_MAX_CHARS),
         })
@@ -166,9 +168,10 @@ function trimInteractiveOutputChunks(chunks: InteractiveOutputChunk[]) {
       break
     }
     totalChars += chunkChars
-    retained.unshift(chunk)
+    retained.push(chunk)
   }
 
+  retained.reverse()
   return retained
 }
 
