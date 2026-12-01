@@ -157,7 +157,8 @@ impl SshSessionPool {
         inner.prune_expired(now);
         let mut popped = 0usize;
         let mut chosen = None;
-        let remove_empty = if let Some(queue) = inner.entries.get_mut(key) {
+        let remove_empty = {
+            let queue = inner.entries.get_mut(key)?;
             while let Some(entry) = queue.pop_back() {
                 popped += 1;
                 if entry.vault_generation == vault_generation
@@ -169,8 +170,6 @@ impl SshSessionPool {
                 }
             }
             queue.is_empty()
-        } else {
-            return None;
         };
         inner.total = inner.total.saturating_sub(popped);
         if remove_empty {
