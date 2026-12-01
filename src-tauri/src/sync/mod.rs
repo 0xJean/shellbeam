@@ -254,6 +254,8 @@ pub struct SyncPairingSessionResponse {
     pub(crate) expires_at: i64,
 }
 
+static SYNC_STATE_IO_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn load_sync_state_for_transport(app: &tauri::AppHandle) -> Result<SyncStateFile, String> {
     load_sync_state(app)
 }
@@ -265,7 +267,29 @@ pub fn save_sync_state_for_transport(
     save_sync_state(app, state)
 }
 
+/// Atomically loads, mutates, and persists `sync_state.json` under `SYNC_STATE_IO_LOCK`
+/// so concurrent sync/transport threads cannot clobber peer revocations or permission updates.
+pub(crate) fn update_sync_state<T>(
+    app: &tauri::AppHandle,
+    f: impl FnOnce(&mut SyncStateFile) -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = SYNC_STATE_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = load_sync_state_unlocked(app)?;
+    let out = f(&mut state)?;
+    save_sync_state_unlocked(app, &state)?;
+    Ok(out)
+}
+
 pub(crate) fn load_sync_state(app: &tauri::AppHandle) -> Result<SyncStateFile, String> {
+    let _guard = SYNC_STATE_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    load_sync_state_unlocked(app)
+}
+
+fn load_sync_state_unlocked(app: &tauri::AppHandle) -> Result<SyncStateFile, String> {
     let path = data_file_path(app, SYNC_STATE_FILE)?;
     if !path.exists() {
         return Ok(SyncStateFile {
@@ -294,6 +318,13 @@ pub(crate) fn load_sync_state(app: &tauri::AppHandle) -> Result<SyncStateFile, S
 }
 
 pub(crate) fn save_sync_state(app: &tauri::AppHandle, state: &SyncStateFile) -> Result<(), String> {
+    let _guard = SYNC_STATE_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    save_sync_state_unlocked(app, state)
+}
+
+fn save_sync_state_unlocked(app: &tauri::AppHandle, state: &SyncStateFile) -> Result<(), String> {
     let path = data_file_path(app, SYNC_STATE_FILE)?;
     let previous: Vec<String> = if path.exists() {
         read_json_or_default::<SyncStateFile>(&path)?

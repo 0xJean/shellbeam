@@ -17,6 +17,8 @@ use crate::storage::now_unix_ms;
 pub(crate) const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const VAULT_EXPORT_DENIED: &str =
     "The other device did not approve sending its vault secrets.";
+pub(crate) const VAULT_IMPORT_DENIED: &str =
+    "The other device did not approve writing incoming vault secrets.";
 const APPROVAL_EVENT: &str = "sync-vault-export-approval";
 const MAX_PENDING: usize = 4;
 
@@ -102,16 +104,17 @@ struct ApprovalRequest {
     peer_name: String,
     vault_id: String,
     vault_name: String,
+    direction: &'static str,
     expires_at: i64,
 }
 
-/// Blocks this connection's thread until the person answers or time runs out.
-pub(crate) fn authorize_export(
+fn authorize_vault_transfer(
     app: &tauri::AppHandle,
     peer_device_id: &str,
     vault_id: &str,
+    direction: &'static str,
 ) -> bool {
-    if broker().take_grant(peer_device_id, vault_id, Instant::now()) {
+    if direction == "export" && broker().take_grant(peer_device_id, vault_id, Instant::now()) {
         return true;
     }
     let Some((request_id, receiver)) = broker().begin(peer_device_id) else {
@@ -136,16 +139,35 @@ pub(crate) fn authorize_export(
         peer_name,
         vault_id: vault_id.to_string(),
         vault_name,
+        direction,
         expires_at: now_unix_ms() + APPROVAL_TIMEOUT.as_millis() as i64,
     };
     let approved =
         app.emit(APPROVAL_EVENT, &request).is_ok() && wait_for_answer(&receiver, APPROVAL_TIMEOUT);
     broker().pending.remove(&request_id);
     log::info!(
-        "[sync] vault export for peer {peer_device_id}: {}",
+        "[sync] vault {direction} for peer {peer_device_id}: {}",
         if approved { "approved" } else { "denied" }
     );
     approved
+}
+
+/// Blocks this connection's thread until the person answers or time runs out.
+pub(crate) fn authorize_export(
+    app: &tauri::AppHandle,
+    peer_device_id: &str,
+    vault_id: &str,
+) -> bool {
+    authorize_vault_transfer(app, peer_device_id, vault_id, "export")
+}
+
+/// Symmetric on-device approval before a remote peer overwrites local vault secrets.
+pub(crate) fn authorize_import(
+    app: &tauri::AppHandle,
+    peer_device_id: &str,
+    vault_id: &str,
+) -> bool {
+    authorize_vault_transfer(app, peer_device_id, vault_id, "import")
 }
 
 #[derive(Debug, Deserialize)]

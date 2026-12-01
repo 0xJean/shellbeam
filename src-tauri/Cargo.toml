@@ -94,3 +94,25 @@ objc2-security = "0.3"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 webkit2gtk = "2"
+
+[dev-dependencies]
+proptest = "1.5"
+proptest-state-machine = "0.3"
+
+# Optimize cryptographic and property-testing crates in dev/test builds (~30x faster PBKDF2 & proptest).
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.hkdf]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.x25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.proptest]
+opt-level = 3

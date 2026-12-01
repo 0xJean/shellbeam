@@ -768,61 +768,21 @@ pub fn vault_export_decrypted_secrets(
     Ok(result)
 }
 
-/// Import decrypted key-value pairs into the vault, encrypting with local key.
-/// If the vault is not initialized, auto-creates one with a random key and keeps
-/// it unlocked so the imported secrets are immediately accessible.
-/// If the vault exists but is locked, returns an error.
-/// Used by P2P sync to receive secrets.
-pub fn vault_import_decrypted_secrets(
-    app: &tauri::AppHandle,
-    state: &VaultState,
+/// Pure helper for C2/C3 invariant verification and atomic import:
+/// imports decrypted secrets into an existing, unlocked vault file while the caller holds
+/// `VaultState::unlocked_keys`. Refuses uninitialized or locked vaults (never auto-creates
+/// a vault with an ephemeral random key that would permanently lock out the user).
+fn import_decrypted_records_with_key(
+    vault: Option<&mut VaultFile>,
+    unlocked_key: Option<[u8; VAULT_KEY_SIZE]>,
     secrets: &HashMap<String, String>,
-    vault_id: Option<&str>,
 ) -> Result<usize, String> {
-    let vid = ensure_vault_id(vault_id);
-
-    let existing_vault = load_vault_file(app, Some(&vid))?;
-    let (key, mut vault) = if let Some(v) = existing_vault {
-        // Vault exists — must be unlocked
-        let k = {
-            let guard = state
-                .unlocked_keys
-                .lock()
-                .map_err(|_| "Vault state lock poisoned".to_string())?;
-            guard
-                .get(&vid)
-                .copied()
-                .ok_or_else(|| "Vault is locked — unlock before syncing secrets".to_string())?
-        };
-        (k, v)
-    } else {
-        // Vault not initialized — auto-create with a random key
-        log::info!(
-            "[vault] auto-initializing vault '{}' for sync import ({} secrets)",
-            vid,
-            secrets.len()
-        );
-        let salt = rand::random::<[u8; VAULT_SALT_SIZE]>();
-        // Use a random 32-byte key directly (not derived from a password)
-        let key = rand::random::<[u8; VAULT_KEY_SIZE]>();
-        let (verifier_nonce_b64, verifier_ciphertext_b64) =
-            encrypt_vault_value(&key, VAULT_VERIFIER_PLAIN.as_bytes())
-                .map_err(|e| format!("auto-init vault verifier: {e}"))?;
-        let v = VaultFile {
-            initialized_at: now_unix_ms(),
-            salt_b64: BASE64_STANDARD.encode(salt),
-            verifier_nonce_b64,
-            verifier_ciphertext_b64,
-            secrets: HashMap::new(),
-        };
-        // Keep the vault unlocked in memory
-        let mut guard = state
-            .unlocked_keys
-            .lock()
-            .map_err(|_| "Vault state lock poisoned".to_string())?;
-        guard.insert(vid.clone(), key);
-        (key, v)
-    };
+    let vault = vault.ok_or_else(|| {
+        "Vault is not initialized — initialize and unlock the vault with a master password before syncing secrets"
+            .to_string()
+    })?;
+    let key = unlocked_key
+        .ok_or_else(|| "Vault is locked — unlock before syncing secrets".to_string())?;
 
     let mut count = 0usize;
     for (secret_key, plaintext) in secrets {
@@ -838,30 +798,87 @@ pub fn vault_import_decrypted_secrets(
         );
         count += 1;
     }
-    save_vault_file(app, &vault, Some(&vid))?;
+    Ok(count)
+}
+
+/// Pure helper for C2 invariant verification: deleting a secret requires an initialized
+/// and currently unlocked vault.
+fn delete_secret_record_when_unlocked(
+    vault: Option<&mut VaultFile>,
+    is_unlocked: bool,
+    key: &str,
+) -> Result<bool, &'static str> {
+    if !is_unlocked {
+        return Err("locked");
+    }
+    let vault = vault.ok_or("not_initialized")?;
+    Ok(vault.secrets.remove(key.trim()).is_some())
+}
+
+/// Import decrypted key-value pairs into the vault, encrypting with local key.
+/// Requires the vault to already be initialized with a user master password and
+/// currently unlocked. Holds `unlocked_keys` across the entire read-modify-write
+/// so concurrent vault mutations cannot interleave and lose writes.
+/// Used by P2P sync to receive secrets.
+pub fn vault_import_decrypted_secrets(
+    app: &tauri::AppHandle,
+    state: &VaultState,
+    secrets: &HashMap<String, String>,
+    vault_id: Option<&str>,
+) -> Result<usize, String> {
+    let vid = ensure_vault_id(vault_id);
+    let guard = state
+        .unlocked_keys
+        .lock()
+        .map_err(|_| "Vault state lock poisoned".to_string())?;
+    let unlocked_key = guard.get(&vid).copied();
+    let mut existing_vault = load_vault_file(app, Some(&vid))?;
+    let count = import_decrypted_records_with_key(existing_vault.as_mut(), unlocked_key, secrets)?;
+    if let Some(vault) = existing_vault.as_ref() {
+        save_vault_file(app, vault, Some(&vid))?;
+    }
     Ok(count)
 }
 
 #[tauri::command]
 pub fn vault_delete_secret(
     app: tauri::AppHandle,
+    state: tauri::State<'_, VaultState>,
     payload: VaultSecretKeyRequest,
 ) -> Result<(), String> {
     let vid = ensure_vault_id(payload.vault_id.as_deref());
+    let guard = state.unlocked_keys.lock().map_err(|_| {
+        standard_error_from_raw("vault", "delete secret", "Vault state lock poisoned")
+    })?;
+    let is_unlocked = guard.contains_key(&vid);
     let mut vault = load_vault_file(&app, Some(&vid))
-        .map_err(|err| standard_error_from_raw("vault", "delete secret", err))?
-        .ok_or_else(|| {
-            standard_error_payload(
+        .map_err(|err| standard_error_from_raw("vault", "delete secret", err))?;
+    match delete_secret_record_when_unlocked(vault.as_mut(), is_unlocked, &payload.key) {
+        Ok(_) => {}
+        Err("locked") => {
+            return Err(standard_error_payload(
+                "locked",
+                "vault",
+                false,
+                "Vault is locked. Unlock it before deleting secrets.",
+                None,
+            ));
+        }
+        Err(_) => {
+            return Err(standard_error_payload(
                 "not_initialized",
                 "vault",
                 false,
                 "Vault is not initialized",
                 None,
-            )
-        })?;
-    vault.secrets.remove(payload.key.trim());
-    save_vault_file(&app, &vault, Some(&vid))
-        .map_err(|err| standard_error_from_raw("vault", "delete secret", err))
+            ));
+        }
+    }
+    if let Some(vault) = vault.as_ref() {
+        save_vault_file(&app, vault, Some(&vid))
+            .map_err(|err| standard_error_from_raw("vault", "delete secret", err))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1067,5 +1084,47 @@ mod host_move_secret_tests {
         assert!(!source.secrets.contains_key("a"));
         assert_eq!(value(&source, &sk, "b").as_deref(), Some("2"));
         assert_eq!(value(&source, &sk, "c").as_deref(), Some("3"));
+    }
+
+    mod wave0_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn c2_delete_secret_never_mutates_when_locked(
+                key_name in "[a-zA-Z0-9._-]{1,24}",
+                secret_val in "[a-zA-Z0-9!@#$%^&*]{1,40}",
+            ) {
+                let k = [7u8; VAULT_KEY_SIZE];
+                let mut vf = file(&k, &[(&key_name, &secret_val)]);
+                let err = delete_secret_record_when_unlocked(Some(&mut vf), false, &key_name);
+                prop_assert_eq!(err, Err("locked"));
+                prop_assert!(vf.secrets.contains_key(&key_name));
+                prop_assert_eq!(value(&vf, &k, &key_name), Some(secret_val));
+            }
+
+            #[test]
+            fn c3_import_refuses_uninitialized_and_locked_and_roundtrips_unlocked(
+                entries in proptest::collection::hash_map("[a-z0-9._-]{1,16}", "[a-zA-Z0-9 _-]{1,32}", 1..8),
+            ) {
+                // Uninitialized vault must be refused (never auto-created with ephemeral random key)
+                prop_assert!(import_decrypted_records_with_key(None, None, &entries).is_err());
+
+                // Initialized but locked vault must be refused without mutating secrets
+                let k = [9u8; VAULT_KEY_SIZE];
+                let mut vf = file(&k, &[("existing", "keep-me")]);
+                prop_assert!(import_decrypted_records_with_key(Some(&mut vf), None, &entries).is_err());
+                prop_assert_eq!(vf.secrets.len(), 1);
+                prop_assert_eq!(value(&vf, &k, "existing"), Some("keep-me".to_string()));
+
+                // Initialized and unlocked vault encrypts with user's key and decrypts cleanly
+                let count = import_decrypted_records_with_key(Some(&mut vf), Some(k), &entries).unwrap();
+                prop_assert_eq!(count, entries.len());
+                for (name, plain) in &entries {
+                    prop_assert_eq!(value(&vf, &k, name), Some(plain.clone()));
+                }
+            }
+        }
     }
 }
