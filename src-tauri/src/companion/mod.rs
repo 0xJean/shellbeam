@@ -13,7 +13,7 @@ use tauri::State;
 
 use self::ai_hub::{CompanionAiHub, DesktopAiSessionSnapshot};
 use self::client::{CompanionClientState, CompanionConnectionStatus};
-use self::server::{CompanionServerState, ConnectedCompanionClient};
+use self::server::CompanionServerState;
 use crate::error::standard_error_from_raw;
 use crate::sync::routes::{classify_host, detect_local_endpoints, upsert_peer_route};
 use crate::sync::transport::{sync_server_status, SYNC_DEFAULT_PORT};
@@ -136,13 +136,6 @@ pub fn companion_server_status(server: State<'_, CompanionServerState>) -> serde
         "enabled": server.is_enabled(),
         "clients": server.list_clients(),
     })
-}
-
-#[tauri::command]
-pub fn companion_server_clients(
-    server: State<'_, CompanionServerState>,
-) -> Vec<ConnectedCompanionClient> {
-    server.list_clients()
 }
 
 #[tauri::command]

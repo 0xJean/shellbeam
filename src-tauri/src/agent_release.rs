@@ -146,16 +146,6 @@ pub(crate) fn download(
     }
     Err("artifact_redirect_limit".into())
 }
-#[tauri::command]
-pub async fn download_shellbeam_agent_release(
-    url: String,
-    allowed_hosts: Vec<String>,
-    max_bytes: usize,
-) -> Result<AgentDownload, String> {
-    tauri::async_runtime::spawn_blocking(move || download(&url, &allowed_hosts, max_bytes))
-        .await
-        .map_err(|_| "artifact_download_failed".to_string())?
-}
 #[cfg(test)]
 mod tests {
     use super::*;
