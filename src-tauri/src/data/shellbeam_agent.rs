@@ -116,13 +116,11 @@ pub struct ShellbeamAgentHeartbeatInput {
     pub transport: Option<String>,
 }
 
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    let conn = Connection::open(data_file_path(app, AGENT_DB)?)
-        .map_err(|err| format!("Open ShellBeam agent db failed: {err}"))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|err| format!("Configure ShellBeam agent db failed: {err}"))?;
-    conn.execute_batch(
-        r#"
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, AGENT_DB)?;
+    super::sqlite_pool::open_pooled(&path, "shellbeam_agent", |conn| {
+        conn.execute_batch(
+            r#"
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS shellbeam_agents (
@@ -152,9 +150,9 @@ fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
         CREATE INDEX IF NOT EXISTS idx_shellbeam_agents_host_updated_at
           ON shellbeam_agents(host_id, updated_at DESC);
         "#,
-    )
-    .map_err(|err| format!("Initialize ShellBeam agent db failed: {err}"))?;
-    Ok(conn)
+        )
+        .map_err(|err| format!("Initialize ShellBeam agent db failed: {err}"))
+    })
 }
 
 fn normalize_text(value: &str, field: &str, max_len: usize) -> Result<String, String> {

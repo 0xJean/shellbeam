@@ -18,10 +18,9 @@ pub fn acquire_runtime(app: &tauri::AppHandle) -> Result<Connection, String> {
     runtime_lock(&data_file_path(app, RUNTIME_LOCK_FILE)?)
 }
 
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    let db = Connection::open(data_file_path(app, "mcp.sqlite3")?).map_err(|e| e.to_string())?;
-    initialize(&db)?;
-    Ok(db)
+fn open(app: &tauri::AppHandle) -> Result<crate::data::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, "mcp.sqlite3")?;
+    crate::data::sqlite_pool::open_pooled(&path, "mcp", initialize)
 }
 
 fn initialize(db: &Connection) -> Result<(), String> {
@@ -259,7 +258,8 @@ pub fn delete_project_deployments_for_host(
     vault_id: &str,
     host_id: &str,
 ) -> Result<(), String> {
-    delete_project_deployments_for_host_db(&open(app)?, vault_id, host_id)
+    let db = open(app)?;
+    delete_project_deployments_for_host_db(&db, vault_id, host_id)
 }
 
 fn delete_project_deployments_for_host_db(

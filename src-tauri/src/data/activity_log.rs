@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::storage::{
     app_data_dir, legacy_entry_owner, load_vault_host_indexes, now_unix_ms, read_json_or_default,
-    retire_legacy_file, split_by_owner, vault_data_file_name, write_json, VaultHostIndex,
+    retire_legacy_file, split_by_owner, vault_data_file_name, write_json_compact, VaultHostIndex,
 };
 
 /// Pre-vault global file; each vault now has `activity_log_vault_{id}.json`.
@@ -70,7 +70,7 @@ fn migrate_legacy_in(
         }
         log.sort_by_key(|entry| entry.created_at);
         trim_log(&mut log);
-        write_json(&path, &log)?;
+        write_json_compact(&path, &log)?;
     }
     if legacy_path.exists() {
         retire_legacy_file(&legacy_path)?;
@@ -115,8 +115,8 @@ pub(crate) fn move_vault_activity(
     }
     target_log.sort_by_key(|entry| entry.created_at);
     trim_log(&mut target_log);
-    write_json(&target_path, &target_log)?;
-    write_json(&source_path, &staying)?;
+    write_json_compact(&target_path, &target_log)?;
+    write_json_compact(&source_path, &staying)?;
     Ok(moving.len())
 }
 
@@ -148,7 +148,7 @@ pub fn append_activity(
         created_at: now_unix_ms(),
     });
     trim_log(&mut log);
-    write_json(&path, &log)
+    write_json_compact(&path, &log)
 }
 
 #[tauri::command]
@@ -188,7 +188,7 @@ mod tests {
             now_unix_ms()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        write_json(
+        write_json_compact(
             &dir.join(ACTIVITY_LOG_FILE),
             &vec![
                 entry("a", Some("h-work"), "10.0.0.2"),

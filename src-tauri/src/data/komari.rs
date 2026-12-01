@@ -32,13 +32,9 @@ pub struct KomariIntegrationInput {
     pub enabled: bool,
 }
 
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    let conn = Connection::open(data_file_path(app, KOMARI_DB)?)
-        .map_err(|err| format!("Open Komari db failed: {err}"))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|err| format!("Configure Komari db failed: {err}"))?;
-    initialize(&conn)?;
-    Ok(conn)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, KOMARI_DB)?;
+    super::sqlite_pool::open_pooled(&path, "komari", initialize)
 }
 
 fn initialize(conn: &Connection) -> Result<(), String> {

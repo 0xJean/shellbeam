@@ -222,9 +222,60 @@ pub fn read_json_or_default<T: DeserializeOwned + Default>(path: &PathBuf) -> Re
     }
 }
 
+/// Lightweight file metadata fingerprint used to validate read-through file caches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    len: u64,
+    modified_ns: Option<u128>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileStamp {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                len: meta.len(),
+                modified_ns,
+                dev: meta.dev(),
+                ino: meta.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                len: meta.len(),
+                modified_ns,
+            })
+        }
+    }
+}
+
 pub fn write_json<T: Serialize + ?Sized>(path: &PathBuf, value: &T) -> Result<(), String> {
     let content = serde_json::to_string_pretty(value)
         .map_err(|err| format!("Serialize data failed: {err}"))?;
+    write_json_raw(path, &content)
+}
+
+/// Compact atomic JSON write for high-frequency machine-owned files (vaults,
+/// logs, command history) where pretty-printing wastes CPU and disk bandwidth.
+pub fn write_json_compact<T: Serialize + ?Sized>(path: &PathBuf, value: &T) -> Result<(), String> {
+    let content =
+        serde_json::to_string(value).map_err(|err| format!("Serialize data failed: {err}"))?;
+    write_json_raw(path, &content)
+}
+
+fn write_json_raw(path: &PathBuf, content: &str) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("Resolve parent dir failed for {}", path.display()))?;
@@ -276,6 +327,9 @@ fn unique_file_suffix() -> String {
 #[tauri::command]
 pub fn clear_app_data(app: tauri::AppHandle) -> Result<(), String> {
     crate::mcp::prepare_reset(&app)?;
+    crate::data::sqlite_pool::invalidate_all();
+    crate::sync::invalidate_sync_state_cache();
+    crate::vault::secrets::invalidate_vault_file_cache();
     let app_data_dir = app
         .path()
         .app_data_dir()

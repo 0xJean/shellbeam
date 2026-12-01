@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::collections::HashMap;
 use std::fs;
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 use crate::error::{standard_error_from_raw, standard_error_payload};
-use crate::storage::{data_file_path, now_unix_ms, write_json};
+use crate::storage::{data_file_path, now_unix_ms, write_json_compact, FileStamp};
 use crate::vaults_meta::DEFAULT_VAULT_ID;
 
 pub(crate) const VAULT_KEY_SIZE: usize = 32;
@@ -384,19 +385,52 @@ fn decrypt_vault_value(
         .map_err(|_| "Decrypt vault value failed. Wrong password or corrupted data.".to_string())
 }
 
+static VAULT_FILE_CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, VaultFile)>>> =
+    OnceLock::new();
+
+fn vault_file_cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, VaultFile)>> {
+    VAULT_FILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn invalidate_vault_file_cache() {
+    vault_file_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
 fn load_vault_file(
     app: &tauri::AppHandle,
     vault_id: Option<&str>,
 ) -> Result<Option<VaultFile>, String> {
     let file = vault_file_name(vault_id);
     let path = data_file_path(app, &file)?;
-    if !path.exists() {
+    let Some(stamp) = FileStamp::from_path(&path) else {
+        vault_file_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&path);
         return Ok(None);
+    };
+    if let Some((cached_stamp, cached_vault)) = vault_file_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&path)
+    {
+        if *cached_stamp == stamp {
+            return Ok(Some(cached_vault.clone()));
+        }
     }
     let content =
-        fs::read_to_string(path).map_err(|err| format!("Read vault file failed: {err}"))?;
+        fs::read_to_string(&path).map_err(|err| format!("Read vault file failed: {err}"))?;
     let vault = serde_json::from_str::<VaultFile>(&content)
         .map_err(|err| format!("Parse vault file failed: {err}"))?;
+    if let Some(final_stamp) = FileStamp::from_path(&path) {
+        vault_file_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path, (final_stamp, vault.clone()));
+    }
     Ok(Some(vault))
 }
 
@@ -423,7 +457,11 @@ pub fn save_vault_file_raw(
 ) -> Result<(), String> {
     let file = vault_file_name(vault_id);
     let path = data_file_path(app, &file)?;
-    fs::write(path, content).map_err(|err| format!("Write vault file failed: {err}"))
+    vault_file_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&path);
+    fs::write(&path, content).map_err(|err| format!("Write vault file failed: {err}"))
 }
 
 fn save_vault_file(
@@ -433,7 +471,19 @@ fn save_vault_file(
 ) -> Result<(), String> {
     let file = vault_file_name(vault_id);
     let path = data_file_path(app, &file)?;
-    write_json(&path, vault)
+    write_json_compact(&path, vault)?;
+    if let Some(stamp) = FileStamp::from_path(&path) {
+        vault_file_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path, (stamp, vault.clone()));
+    } else {
+        vault_file_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&path);
+    }
+    Ok(())
 }
 
 pub(super) fn ensure_vault_id(vault_id: Option<&str>) -> String {
@@ -482,7 +532,7 @@ pub fn vault_status(
 }
 
 #[tauri::command]
-pub fn vault_initialize(
+pub async fn vault_initialize(
     app: tauri::AppHandle,
     state: tauri::State<'_, VaultState>,
     payload: VaultInitRequest,
@@ -511,7 +561,17 @@ pub fn vault_initialize(
     }
 
     let salt = rand::random::<[u8; VAULT_SALT_SIZE]>();
-    let key = derive_vault_key(&payload.master_password, &salt);
+    let master_password = payload.master_password;
+    let key =
+        tauri::async_runtime::spawn_blocking(move || derive_vault_key(&master_password, &salt))
+            .await
+            .map_err(|err| {
+                standard_error_from_raw(
+                    "vault",
+                    "initialize",
+                    format!("Derive vault key failed: {err}"),
+                )
+            })?;
     let (verifier_nonce_b64, verifier_ciphertext_b64) =
         encrypt_vault_value(&key, VAULT_VERIFIER_PLAIN.as_bytes())
             .map_err(|err| standard_error_from_raw("vault", "initialize", err))?;
@@ -537,7 +597,7 @@ pub fn vault_initialize(
 }
 
 #[tauri::command]
-pub fn vault_unlock(
+pub async fn vault_unlock(
     app: tauri::AppHandle,
     state: tauri::State<'_, VaultState>,
     payload: VaultUnlockRequest,
@@ -561,7 +621,17 @@ pub fn vault_unlock(
             format!("Decode vault salt failed: {err}"),
         )
     })?;
-    let key = derive_vault_key(&payload.master_password, &salt);
+    let master_password = payload.master_password;
+    let key =
+        tauri::async_runtime::spawn_blocking(move || derive_vault_key(&master_password, &salt))
+            .await
+            .map_err(|err| {
+                standard_error_from_raw(
+                    "vault",
+                    "unlock",
+                    format!("Derive vault key failed: {err}"),
+                )
+            })?;
     let verifier = decrypt_vault_value(
         &key,
         &vault.verifier_nonce_b64,

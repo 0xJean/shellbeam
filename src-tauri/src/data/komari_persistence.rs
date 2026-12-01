@@ -124,14 +124,12 @@ pub struct KomariSyncStatePayload {
     pub updated_at: Option<i64>,
 }
 
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    let conn = Connection::open(data_file_path(app, KOMARI_DB)?)
-        .map_err(|err| format!("Open Komari persistence db failed: {err}"))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|err| format!("Configure Komari persistence db failed: {err}"))?;
-    super::hosts::initialize_host_schema(&conn)?;
-    initialize(&conn)?;
-    Ok(conn)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, KOMARI_DB)?;
+    super::sqlite_pool::open_pooled(&path, "komari_persistence", |conn| {
+        super::hosts::initialize_host_schema(conn)?;
+        initialize(conn)
+    })
 }
 
 pub(crate) fn initialize(conn: &Connection) -> Result<(), String> {
@@ -650,7 +648,8 @@ pub fn import_monitoring_host(
     app.state::<crate::vault::secrets::VaultState>()
         .while_unlocked(&payload.vault_id, || {
             super::hosts::load_hosts(&app, Some(&payload.vault_id))?;
-            import_monitoring_host_on(&mut open(&app)?, &payload)
+            let mut conn = open(&app)?;
+            import_monitoring_host_on(&mut conn, &payload)
         })
 }
 
@@ -678,7 +677,8 @@ pub fn edit_komari_mapping(
         // Ensure legacy profiles are migrated before validating the same-Vault
         // host inside the atomic edit transaction.
         super::hosts::load_hosts(&app, Some(&vault))?;
-        edit_mapping(&mut open(&app)?, &payload)
+        let mut conn = open(&app)?;
+        edit_mapping(&mut conn, &payload)
     })
 }
 
@@ -821,9 +821,13 @@ pub fn persist_komari_sync(
     let state = app.state::<crate::vault::secrets::VaultState>();
     if let Some(vault) = payload.vault_id.as_deref() {
         let vault = id(vault, "vault id")?;
-        return state.while_unlocked(&vault, || persist_sync(&mut open(&app)?, &payload));
+        return state.while_unlocked(&vault, || {
+            let mut conn = open(&app)?;
+            persist_sync(&mut conn, &payload)
+        });
     }
-    persist_sync(&mut open(&app)?, &payload)
+    let mut conn = open(&app)?;
+    persist_sync(&mut conn, &payload)
 }
 
 fn replace_sync_mappings(

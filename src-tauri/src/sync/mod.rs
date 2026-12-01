@@ -15,9 +15,12 @@ pub use commands::*;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
-use crate::storage::{data_file_path, read_json_or_default, write_json, SYNC_STATE_FILE};
+use crate::storage::{
+    data_file_path, read_json_or_default, write_json, FileStamp, SYNC_STATE_FILE,
+};
 
 // ── Pending push store (in-memory) ──────────────────────────────────────────
 // When macOS cannot connect to Android (inbound TCP blocked), the push payload
@@ -255,6 +258,22 @@ pub struct SyncPairingSessionResponse {
 }
 
 static SYNC_STATE_IO_LOCK: Mutex<()> = Mutex::new(());
+static SYNC_STATE_CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, SyncStateFile)>>> =
+    OnceLock::new();
+
+fn sync_state_cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, SyncStateFile)>> {
+    SYNC_STATE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn invalidate_sync_state_cache() {
+    let _guard = SYNC_STATE_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    sync_state_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
 
 pub fn load_sync_state_for_transport(app: &tauri::AppHandle) -> Result<SyncStateFile, String> {
     load_sync_state(app)
@@ -291,13 +310,26 @@ pub(crate) fn load_sync_state(app: &tauri::AppHandle) -> Result<SyncStateFile, S
 
 fn load_sync_state_unlocked(app: &tauri::AppHandle) -> Result<SyncStateFile, String> {
     let path = data_file_path(app, SYNC_STATE_FILE)?;
-    if !path.exists() {
+    let Some(stamp) = FileStamp::from_path(&path) else {
+        sync_state_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&path);
         return Ok(SyncStateFile {
             schema_version: 1,
             trusted_peers: vec![],
             pairing_sessions: vec![],
             ..SyncStateFile::default()
         });
+    };
+    if let Some((cached_stamp, cached_state)) = sync_state_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&path)
+    {
+        if *cached_stamp == stamp {
+            return Ok(cached_state.clone());
+        }
     }
     let mut state = read_json_or_default::<SyncStateFile>(&path)?;
     if state.schema_version == 0 {
@@ -314,6 +346,12 @@ fn load_sync_state_unlocked(app: &tauri::AppHandle) -> Result<SyncStateFile, Str
     if secret_store::hydrate(&mut state) {
         write_json(&path, &secret_store::without_stored_secrets(&state))?;
     }
+    if let Some(final_stamp) = FileStamp::from_path(&path) {
+        sync_state_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path, (final_stamp, state.clone()));
+    }
     Ok(state)
 }
 
@@ -326,14 +364,41 @@ pub(crate) fn save_sync_state(app: &tauri::AppHandle, state: &SyncStateFile) -> 
 
 fn save_sync_state_unlocked(app: &tauri::AppHandle, state: &SyncStateFile) -> Result<(), String> {
     let path = data_file_path(app, SYNC_STATE_FILE)?;
-    let previous: Vec<String> = if path.exists() {
-        read_json_or_default::<SyncStateFile>(&path)?
-            .trusted_peers
-            .into_iter()
-            .map(|peer| peer.peer_device_id)
-            .collect()
+    let previous: Vec<String> = if let Some(stamp) = FileStamp::from_path(&path) {
+        let cached_prev = sync_state_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&path)
+            .filter(|(cached_stamp, _)| *cached_stamp == stamp)
+            .map(|(_, cached)| {
+                cached
+                    .trusted_peers
+                    .iter()
+                    .map(|peer| peer.peer_device_id.clone())
+                    .collect::<Vec<_>>()
+            });
+        match cached_prev {
+            Some(ids) => ids,
+            None => read_json_or_default::<SyncStateFile>(&path)?
+                .trusted_peers
+                .into_iter()
+                .map(|peer| peer.peer_device_id)
+                .collect(),
+        }
     } else {
         Vec::new()
     };
-    write_json(&path, &secret_store::persist(state, &previous)?)
+    write_json(&path, &secret_store::persist(state, &previous)?)?;
+    if let Some(new_stamp) = FileStamp::from_path(&path) {
+        sync_state_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path, (new_stamp, state.clone()));
+    } else {
+        sync_state_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&path);
+    }
+    Ok(())
 }

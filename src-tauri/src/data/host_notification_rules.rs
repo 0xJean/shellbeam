@@ -78,10 +78,12 @@ fn initialize(db: &Connection) -> Result<()> {
     host_metadata::initialize(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS host_notification_rules(id TEXT PRIMARY KEY,vault_id TEXT NOT NULL,host_id TEXT NOT NULL,integration_id TEXT NOT NULL,body TEXT NOT NULL,UNIQUE(vault_id,host_id,integration_id))").map_err(err)
 }
-fn open(app: &tauri::AppHandle) -> Result<Connection> {
-    let db = hosts::open_hosts_db(app)?;
-    initialize(&db)?;
-    Ok(db)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection> {
+    let path = crate::storage::data_file_path(app, hosts::SHELLBEAM_DATA_DB)?;
+    super::sqlite_pool::open_pooled(&path, "host_notification_rules", |db| {
+        hosts::initialize_host_schema(db)?;
+        initialize(db)
+    })
 }
 fn rows(db: &Connection, vault: &str) -> Result<Vec<RuleIntent>> {
     let mut s = db

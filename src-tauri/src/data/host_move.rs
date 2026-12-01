@@ -784,7 +784,7 @@ fn analyze(
     // Host rows themselves are listed in `hosts`, not counted as records.
     let mcp_db = open_optional_db(&data_dir.join(MCP_DB), MCP_DB)?;
     let mut database_rows = 0;
-    for db in [Some(&hosts_db), operation_db.as_ref(), mcp_db.as_ref()]
+    for db in [Some(&*hosts_db), operation_db.as_ref(), mcp_db.as_ref()]
         .into_iter()
         .flatten()
     {

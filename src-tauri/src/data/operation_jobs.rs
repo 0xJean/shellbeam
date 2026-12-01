@@ -138,8 +138,9 @@ pub struct OperationAuditListQuery {
     pub before: Option<OperationHistoryCursor>,
 }
 
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    open_database(&data_file_path(app, OPERATION_DB)?)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, OPERATION_DB)?;
+    super::sqlite_pool::open_pooled(&path, "operation_jobs", initialize)
 }
 
 /// The desktop commands and opt-in live fixture use the same schema and store.
@@ -159,7 +160,8 @@ fn infer_vault_id(app: &tauri::AppHandle, host_id: Option<&str>) -> Option<Strin
         return None;
     }
     let path = data_file_path(app, HOST_DB).ok()?;
-    let db = Connection::open(path).ok()?;
+    let db = super::sqlite_pool::open_pooled(&path, "hosts", super::hosts::initialize_host_schema)
+        .ok()?;
     let mut statement = db
         .prepare("SELECT DISTINCT vault_id FROM workspace_hosts WHERE id=?1 LIMIT 2")
         .ok()?;
@@ -213,6 +215,10 @@ fn initialize(db: &Connection) -> Result<(), String> {
            ON operation_jobs(updated_at DESC, job_id DESC);
          CREATE INDEX IF NOT EXISTS idx_operation_jobs_host_id
            ON operation_jobs(host_id, updated_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_operation_jobs_vault_host_updated
+           ON operation_jobs(vault_id, host_id, updated_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_operation_jobs_idempotency
+           ON operation_jobs(vault_id, host_id, actor, action, request_id);
          CREATE TABLE IF NOT EXISTS operation_audit (
            audit_id TEXT PRIMARY KEY NOT NULL,
            job_id TEXT NOT NULL,
@@ -240,7 +246,9 @@ fn initialize(db: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS idx_operation_audit_history
            ON operation_audit(at DESC, audit_id DESC);
          CREATE INDEX IF NOT EXISTS idx_operation_audit_job_id
-           ON operation_audit(job_id, at DESC);",
+           ON operation_audit(job_id, at DESC);
+         CREATE INDEX IF NOT EXISTS idx_operation_audit_host_at
+           ON operation_audit(host_id, at DESC);",
     )
     .map_err(|e| format!("Initialize operation jobs db failed: {e}"))
 }

@@ -56,9 +56,12 @@ fn initialize(db: &Connection) -> Result<(), String> {
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS local_ops_documents(vault_id TEXT NOT NULL,host_id TEXT NOT NULL,kind TEXT NOT NULL,payload_json TEXT NOT NULL,revision INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(vault_id,host_id,kind));").map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE")?;
     Ok(())
 }
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    open_database(&data_file_path(app, DB)?)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, DB)?;
+    super::sqlite_pool::open_pooled(&path, "local_ops", initialize)
+        .map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE".to_string())
 }
+#[cfg(test)]
 pub(crate) fn open_database(path: &std::path::Path) -> Result<Connection, String> {
     let db = Connection::open(path).map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE")?;
     initialize(&db)?;
@@ -424,7 +427,8 @@ pub fn local_ops_upsert(
     payload: LocalOpsUpsert,
 ) -> Result<LocalOpsDocument, String> {
     scope(&app, &payload.vault_id, &payload.host_id)?;
-    upsert(&mut open(&app)?, &payload)
+    let mut db = open(&app)?;
+    upsert(&mut db, &payload)
 }
 fn validate_action_job(
     job: &operation_jobs::OperationJob,
@@ -455,7 +459,8 @@ pub fn local_ops_alert_action(
     }
     let job = operation_jobs::operation_job_get(app.clone(), payload.operation_job_id.clone())?
         .ok_or("LOCAL_OPS_CONFIRMED_JOB_REQUIRED")?;
-    apply_alert_action_on(&mut open(&app)?, &payload, &job, now_unix_ms())
+    let mut db = open(&app)?;
+    apply_alert_action_on(&mut db, &payload, &job, now_unix_ms())
 }
 fn apply_alert_action_on(
     db: &mut Connection,
@@ -479,8 +484,9 @@ pub(crate) fn apply_authorized_mcp_alert_action(
     scope(app, &payload.vault_id, &payload.host_id)?;
     let job = operation_jobs::operation_job_get(app.clone(), payload.operation_job_id.clone())?
         .ok_or("LOCAL_OPS_AUTHORIZED_MCP_JOB_REQUIRED")?;
+    let mut db = open(app)?;
     apply_authorized_mcp_alert_action_on(
-        &mut open(app)?,
+        &mut db,
         client_id,
         payload,
         &job,
