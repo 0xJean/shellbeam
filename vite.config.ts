@@ -53,7 +53,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: [
-            'src/lib/{command-risk,ai-redact}.prop.test.ts',
+            'src/lib/{command-risk,ai-redact,ai-file-backup,ssh-config-filter}.prop.test.ts',
             'src/contexts/sessions-context.prop.test.ts',
             'src/lib/{ai-file-backup,ai-host-facts,ai-suggestions,collection-limits,command-risk,companion,connection-failure,file-icons,host-billing,host-grouping,host-identity,host-ops-filters,host-search,invoke-error,komari-mapping,metric-series,server-console,snippet-variables,ssh-config-filter,workspace,workspace-overview-display,workspace-recommendations}.test.ts',
           ],
@@ -67,7 +67,7 @@ export default defineConfig({
           setupFiles: './src/test/setup.ts',
           include: ['src/**/*.{test,spec}.{ts,tsx}'],
           exclude: [
-            'src/lib/{command-risk,ai-redact}.prop.test.ts',
+            'src/lib/{command-risk,ai-redact,ai-file-backup,ssh-config-filter}.prop.test.ts',
             'src/contexts/sessions-context.prop.test.ts',
             'src/lib/{ai-file-backup,ai-host-facts,ai-suggestions,collection-limits,command-risk,companion,connection-failure,file-icons,host-billing,host-grouping,host-identity,host-ops-filters,host-search,invoke-error,komari-mapping,metric-series,server-console,snippet-variables,ssh-config-filter,workspace,workspace-overview-display,workspace-recommendations}.test.ts',
           ],

@@ -226,4 +226,56 @@ mod tests {
         assert!(seal_with_key(&KEY_A, "ai", &"c".repeat(MAX_CONTEXT_LEN + 1), "x").is_err());
         assert!(seal_with_key(&KEY_A, "ai", "", &"x".repeat(MAX_PLAINTEXT_LEN + 1)).is_err());
     }
+
+    mod wave4_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn purpose_strategy() -> impl Strategy<Value = String> {
+            "[a-z][a-z0-9.-]{0,24}"
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(96))]
+
+            #[test]
+            fn seal_domain_isolation_and_tamper_resistance(
+                key_a in any::<[u8; VAULT_KEY_SIZE]>(),
+                key_b in any::<[u8; VAULT_KEY_SIZE]>(),
+                purpose_a in purpose_strategy(),
+                purpose_b in purpose_strategy(),
+                ctx_a in "[a-zA-Z0-9@._:-]{0,48}",
+                ctx_b in "[a-zA-Z0-9@._:-]{0,48}",
+                plaintext in "[\\PC]{0,256}",
+            ) {
+                let sealed = seal_with_key(&key_a, &purpose_a, &ctx_a, &plaintext).unwrap();
+                let opened = open_with_key(&key_a, &purpose_a, &ctx_a, &sealed).unwrap();
+                prop_assert_eq!(&opened, &plaintext);
+
+                let sealed_again = seal_with_key(&key_a, &purpose_a, &ctx_a, &plaintext).unwrap();
+                prop_assert_ne!(&sealed, &sealed_again);
+
+                if key_a != key_b {
+                    let wrong_key = open_with_key(&key_b, &purpose_a, &ctx_a, &sealed).is_err();
+                    prop_assert!(wrong_key);
+                }
+                if purpose_a != purpose_b {
+                    let wrong_purpose = open_with_key(&key_a, &purpose_b, &ctx_a, &sealed).is_err();
+                    prop_assert!(wrong_purpose);
+                }
+                if ctx_a != ctx_b {
+                    let wrong_ctx = open_with_key(&key_a, &purpose_a, &ctx_b, &sealed).is_err();
+                    prop_assert!(wrong_ctx);
+                }
+
+                // Flip a base64 character in the ciphertext tail; AEAD must reject.
+                let mut bytes = sealed.into_bytes();
+                let idx = bytes.len() - 2;
+                bytes[idx] = if bytes[idx] == b'A' { b'B' } else { b'A' };
+                let tampered = String::from_utf8(bytes).unwrap();
+                let rejected = open_with_key(&key_a, &purpose_a, &ctx_a, &tampered).is_err();
+                prop_assert!(rejected);
+            }
+        }
+    }
 }

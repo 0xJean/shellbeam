@@ -519,4 +519,52 @@ mod tests {
         assert_eq!(count(&db, "SELECT COUNT(*) FROM host_metadata_events"), 1);
         let _ = fs::remove_dir_all(dir);
     }
+
+    mod wave4_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn vault_token() -> impl Strategy<Value = String> {
+            "[a-z0-9][a-z0-9_-]{0,16}"
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn vault_file_and_host_key_prefixes_never_collide_across_distinct_or_prefix_vaults(
+                v1 in vault_token(),
+                suffix in "[a-z0-9_-]{1,8}",
+                host_id in "[a-zA-Z0-9_-]{1,20}",
+                stem in prop_oneof!["hosts", "known_hosts", "command_history", "activity_log", "snippets"],
+            ) {
+                let v2 = format!("{v1}{suffix}");
+                prop_assume!(v1 != v2);
+
+                let v1_vault_file = format!("vault_{v1}.json");
+                let v2_vault_file = format!("vault_{v2}.json");
+                prop_assert!(is_vault_file(&v1_vault_file, &v1));
+                prop_assert!(!is_vault_file(&v2_vault_file, &v1));
+                prop_assert!(!is_vault_file(&v1_vault_file, &v2));
+
+                let v1_data_file = format!("{stem}_vault_{v1}.json");
+                let v2_data_file = format!("{stem}_vault_{v2}.json");
+                prop_assert!(is_vault_file(&v1_data_file, &v1));
+                prop_assert!(!is_vault_file(&v2_data_file, &v1));
+                prop_assert!(!is_vault_file(&v1_data_file, &v2));
+
+                let v1_prefix = scoped_host_key_prefix(&v1);
+                let v2_scoped_key = format!(
+                    "vault:{}",
+                    serde_json::to_string(&(&v2, &host_id)).unwrap()
+                );
+                let v1_scoped_key = format!(
+                    "vault:{}",
+                    serde_json::to_string(&(&v1, &host_id)).unwrap()
+                );
+                prop_assert!(v1_scoped_key.starts_with(&v1_prefix));
+                prop_assert!(!v2_scoped_key.starts_with(&v1_prefix));
+            }
+        }
+    }
 }
