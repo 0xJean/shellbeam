@@ -488,11 +488,13 @@ export function SessionsProvider({ children, setOutput }: { children: ReactNode;
     localStorage.setItem(BROWSER_ROUTE_MODE_KEY, JSON.stringify(browserRouteModePrefsRef.current))
   }, [getBrowserRoutePrefKey])
 
+  const lastPersistedBrowserStateJsonRef = useRef<string | null>(null)
+
   const persistBrowserSessionState = useCallback((params: {
     browserState: SessionBrowserState
     hostId?: string | null
     connectionKind?: 'host' | 'local' | null
-  }) => {
+  }, flush = true) => {
     const prefKey = getBrowserRoutePrefKey(params)
     if (!prefKey) return
     const sanitized = stripSessionBrowserRuntimeState(params.browserState)
@@ -502,18 +504,32 @@ export function SessionsProvider({ children, setOutput }: { children: ReactNode;
     } else {
       browserSessionStatePrefsRef.current[prefKey] = sanitized
     }
-    localStorage.setItem(BROWSER_SESSION_STATE_KEY, JSON.stringify(browserSessionStatePrefsRef.current))
+    if (flush) {
+      const nextJson = JSON.stringify(browserSessionStatePrefsRef.current)
+      if (nextJson !== lastPersistedBrowserStateJsonRef.current) {
+        lastPersistedBrowserStateJsonRef.current = nextJson
+        localStorage.setItem(BROWSER_SESSION_STATE_KEY, nextJson)
+      }
+    }
   }, [getBrowserRoutePrefKey])
 
   useEffect(() => {
-    for (const [sessionId, browserState] of Object.entries(browserBySession)) {
-      const session = interactiveSessions.find((item) => item.sessionId === sessionId)
+    const entries = Object.entries(browserBySession)
+    if (entries.length === 0) return
+    const sessionById = new Map(interactiveSessions.map((item) => [item.sessionId, item]))
+    for (const [sessionId, browserState] of entries) {
+      const session = sessionById.get(sessionId)
       const connectionKind = session?.hostId ? 'host' : 'local'
       persistBrowserSessionState({
         browserState,
         hostId: session?.hostId,
         connectionKind,
-      })
+      }, false)
+    }
+    const nextJson = JSON.stringify(browserSessionStatePrefsRef.current)
+    if (nextJson !== lastPersistedBrowserStateJsonRef.current) {
+      lastPersistedBrowserStateJsonRef.current = nextJson
+      localStorage.setItem(BROWSER_SESSION_STATE_KEY, nextJson)
     }
   }, [browserBySession, interactiveSessions, persistBrowserSessionState])
 

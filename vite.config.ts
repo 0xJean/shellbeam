@@ -35,12 +35,18 @@ export default defineConfig({
           if (normalizedId.includes('/src/lib/locales/zh-CN.ts')) {
             return 'locale-zh'
           }
+          if (normalizedId.includes('/src/components/ai-') || normalizedId.includes('/src/lib/ai-')) {
+            return 'feature-ai'
+          }
+          if (normalizedId.includes('/src/components/workspace/')) {
+            return 'feature-workspace'
+          }
         },
       },
     },
     // Local Tauri webview asset bundle; keep a realistic ceiling after splitting
-    // vendor and locale chunks so Vite warns only on unexpected bundle spikes.
-    chunkSizeWarningLimit: 1500,
+    // vendor, locale, and feature chunks so Vite warns on unexpected bundle spikes.
+    chunkSizeWarningLimit: 1000,
   },
   test: {
     // Node's native test runner owns scripts/*.test.mjs and Agent publisher

@@ -579,7 +579,7 @@ describe('pc layout', () => {
 
     fireEvent.click(screen.getByTestId('workspace-asset-edit'))
 
-    expect(screen.getByText('hostForm.editHost')).toBeInTheDocument()
+    expect(await screen.findByText('hostForm.editHost')).toBeInTheDocument()
     expect(setSelectedHostId).toHaveBeenCalledWith('host-1')
 
     fireEvent.change(screen.getByDisplayValue('Production API'), { target: { value: 'Production API Edited' } })
@@ -647,7 +647,7 @@ describe('pc layout', () => {
     render(<PcLayout />)
 
     fireEvent.click(screen.getByTestId('workspace-asset-create'))
-    expect(screen.getByText('hostForm.newHost')).toBeInTheDocument()
+    expect(await screen.findByText('hostForm.newHost')).toBeInTheDocument()
 
     fireEvent.click(screen.getByTestId('workspace-asset-import'))
     expect(screen.getByTestId('ssh-import-dialog')).toBeInTheDocument()
