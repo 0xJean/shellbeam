@@ -127,11 +127,6 @@ pub fn sync_server_status() -> (bool, u16) {
     super::transport::sync_server_status()
 }
 
-#[tauri::command]
-pub fn mdns_diagnose() -> Vec<String> {
-    super::transport_mdns::mdns_diagnose()
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncPullRequest {

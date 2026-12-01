@@ -13,7 +13,6 @@ vi.mock('@/components/terminal-widgets', () => ({ TerminalThemeGrid: () => <div>
 vi.mock('@/components/ai-model-picker', () => ({ AIModelPicker: () => <div>AI models</div> }))
 vi.mock('@/components/mcp-settings-section', () => ({ McpSettingsSection: () => <div data-testid="mcp-settings">MCP</div> }))
 vi.mock('@/components/komari-settings-section', () => ({ KomariSettingsSection: () => <div data-testid="komari-settings">Komari</div> }))
-vi.mock('@/components/shellbeam-agent-release-settings-section', () => ({ ShellbeamAgentReleaseSettingsSection: () => <div data-testid="agent-settings">Agent releases</div> }))
 vi.mock('@/components/notification-settings-section', () => ({ NotificationSettingsSection: () => <div data-testid="notification-settings">Notifications</div> }))
 vi.mock('@/components/probe-retry-settings-section', () => ({ ProbeRetrySettingsSection: () => <div data-testid="probe-retry-settings">Recovery</div> }))
 vi.mock('@/contexts/vault-context', () => ({ useVault: () => ({ sessionPassword: '' }) }))

@@ -5,7 +5,6 @@ import { WorkspaceOverview } from './workspace-overview'
 import { clearServerMonitorStates, createServerMonitorLatest, mergeServerMonitorStates } from '@/lib/server-monitor-state'
 import { getServerMonitorHostKey, type ServerMonitorSnapshot } from '@/lib/server-monitor'
 import { clearLocalOpsMemory, saveLocalAlertState } from '@/lib/local-ops-store'
-vi.mock('./shellbeam-agent-panel', () => ({ ShellbeamAgentPanel: () => null }))
 vi.mock('@/lib/probe-persistence', async (original) => ({ ...await original<typeof import('@/lib/probe-persistence')>(), listPersistedProbeSnapshots: vi.fn(async () => []) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
 

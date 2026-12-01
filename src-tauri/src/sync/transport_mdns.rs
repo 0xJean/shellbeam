@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::thread;
 
-use super::transport::{serve_connection, SERVER_PORT, SERVER_RUNNING, SYNC_DEFAULT_PORT};
+use super::transport::{serve_connection, SERVER_PORT, SERVER_RUNNING};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use super::transport::{MDNS_DAEMON, SHELLBEAM_SERVICE_TYPE};
 
@@ -367,99 +367,4 @@ pub fn server_loop(app: tauri::AppHandle, port: u16) {
     unregister_mdns_service();
     SERVER_RUNNING.store(false, Ordering::SeqCst);
     SERVER_PORT.store(0, Ordering::SeqCst);
-}
-
-/// Diagnostic: test each step of mDNS registration and return results.
-pub fn mdns_diagnose() -> Vec<String> {
-    let mut log = Vec::new();
-    let device_name = native_device_name();
-    log.push(format!("[OK] native_device_name() = {:?}", device_name));
-    log.push(format!("[OK] device_type() = {:?}", device_type()));
-
-    match find_lan_ipv4() {
-        Some(ip) => log.push(format!("[OK] LAN IPv4 = {}", ip)),
-        None => log.push("[WARN] No LAN IPv4 found".to_string()),
-    }
-    match if_addrs::get_if_addrs() {
-        Ok(ifaces) => {
-            let ipv4_non_lo: Vec<_> = ifaces
-                .iter()
-                .filter(|i| !i.is_loopback() && matches!(i.ip(), std::net::IpAddr::V4(_)))
-                .collect();
-            log.push(format!(
-                "[OK] if_addrs: {} total, {} non-loopback IPv4",
-                ifaces.len(),
-                ipv4_non_lo.len()
-            ));
-            for iface in &ipv4_non_lo {
-                log.push(format!("  - {} ip={}", iface.name, iface.ip()));
-            }
-        }
-        Err(e) => log.push(format!("[FAIL] if_addrs error: {e}")),
-    }
-
-    let port = SERVER_PORT.load(Ordering::SeqCst);
-    let test_port = if port > 0 { port } else { SYNC_DEFAULT_PORT };
-    log.push(format!(
-        "[INFO] sync server port = {} (0 = not started)",
-        port
-    ));
-
-    let instance_name = if device_name.is_empty() || device_name == "localhost" {
-        format!("ShellBeam-{test_port}")
-    } else {
-        device_name
-    };
-    let dns_safe = sanitize_hostname_for_dns(&instance_name);
-    let host_name = format!("{dns_safe}.local.");
-    let ip_str = find_lan_ipv4().map(|ip| ip.to_string()).unwrap_or_default();
-    log.push(format!(
-        "[INFO] instance={:?} host={:?} ip={:?} dt={:?}",
-        instance_name,
-        host_name,
-        ip_str,
-        device_type()
-    ));
-
-    #[cfg(target_os = "android")]
-    {
-        log.push("[INFO] Android: mDNS handled by NsdHelper (NsdManager API)".to_string());
-    }
-    #[cfg(target_os = "ios")]
-    {
-        log.push("[INFO] iOS: mDNS handled by NSNetService (Bonjour)".to_string());
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    {
-        match ServiceDaemon::new() {
-            Ok(daemon) => {
-                log.push("[OK] ServiceDaemon::new() succeeded".to_string());
-                match ServiceInfo::new(
-                    SHELLBEAM_SERVICE_TYPE,
-                    &instance_name,
-                    &host_name,
-                    &ip_str,
-                    test_port,
-                    None,
-                ) {
-                    Ok(info) => {
-                        let info = info.enable_addr_auto();
-                        log.push("[OK] ServiceInfo::new() succeeded".to_string());
-                        match daemon.register(info) {
-                            Ok(_) => {
-                                log.push("[OK] daemon.register() succeeded".to_string());
-                                std::thread::sleep(std::time::Duration::from_secs(2));
-                                let _ = daemon.shutdown();
-                                log.push("[OK] test service unregistered".to_string());
-                            }
-                            Err(e) => log.push(format!("[FAIL] daemon.register() error: {e}")),
-                        }
-                    }
-                    Err(e) => log.push(format!("[FAIL] ServiceInfo::new() error: {e}")),
-                }
-            }
-            Err(e) => log.push(format!("[FAIL] ServiceDaemon::new() error: {e}")),
-        }
-    }
-    log
 }

@@ -308,20 +308,6 @@ pub fn upsert_workspace_inventory_snapshot(
 }
 
 #[tauri::command]
-pub fn delete_workspace_inventory_snapshot(
-    app: tauri::AppHandle,
-    host_key: String,
-) -> Result<(), String> {
-    let conn = open_workspace_inventory_db(&app)?;
-    conn.execute(
-        "DELETE FROM workspace_inventory_snapshots WHERE host_key = ?1",
-        params![host_key],
-    )
-    .map_err(|err| format!("Delete workspace inventory snapshot failed: {err}"))?;
-    Ok(())
-}
-
-#[tauri::command]
 pub fn clear_workspace_inventory_snapshots(app: tauri::AppHandle) -> Result<(), String> {
     let conn = open_workspace_inventory_db(&app)?;
     conn.execute("DELETE FROM workspace_inventory_snapshots", [])
@@ -415,14 +401,6 @@ pub fn upsert_public_ip_location(
     )
     .map_err(|err| format!("Save public IP location failed: {err}"))?;
 
-    Ok(())
-}
-
-#[tauri::command]
-pub fn clear_public_ip_locations(app: tauri::AppHandle) -> Result<(), String> {
-    let conn = open_workspace_inventory_db(&app)?;
-    conn.execute("DELETE FROM public_ip_locations", [])
-        .map_err(|err| format!("Clear public IP locations failed: {err}"))?;
     Ok(())
 }
 
@@ -573,14 +551,6 @@ pub fn upsert_workspace_inventory_host_state(
     )
     .map_err(|err| format!("Save workspace inventory host state failed: {err}"))?;
 
-    Ok(())
-}
-
-#[tauri::command]
-pub fn clear_workspace_inventory_host_states(app: tauri::AppHandle) -> Result<(), String> {
-    let conn = open_workspace_inventory_db(&app)?;
-    conn.execute("DELETE FROM workspace_inventory_host_states", [])
-        .map_err(|err| format!("Clear workspace inventory host states failed: {err}"))?;
     Ok(())
 }
 
@@ -801,17 +771,7 @@ fn write_scoped_tool_status(
     Ok(())
 }
 
-#[tauri::command]
-pub fn clear_workspace_tool_statuses(
-    app: tauri::AppHandle,
-    vault_id: String,
-    host_id: String,
-) -> Result<(), String> {
-    tool_status_scope(&app, &vault_id, &host_id)?;
-    let conn = open_workspace_inventory_db(&app)?;
-    clear_scoped_tool_statuses(&conn, &vault_id, &host_id)
-}
-
+#[cfg(test)]
 fn clear_scoped_tool_statuses(conn: &Connection, vault: &str, host: &str) -> Result<(), String> {
     valid_tool_scope(vault)?;
     valid_tool_scope(host)?;

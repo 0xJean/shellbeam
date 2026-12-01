@@ -14,7 +14,6 @@ mod companion;
 mod data;
 mod error;
 mod keys;
-mod komari_console;
 mod mcp;
 mod net;
 mod notifications;
@@ -81,7 +80,6 @@ pub fn run() {
         .plugin(tauri_plugin_biometry::init())
         .manage(InteractiveSessionState::default())
         .manage(VaultState::default())
-        .manage(komari_console::KomariConsoleState::default())
         .manage(SshSessionPool)
         .manage(ssh::auth_prompt::AuthPromptState::default())
         .manage(mcp::McpState::default())
@@ -96,7 +94,6 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            agent_release::download_shellbeam_agent_release,
             app_update::app_update_info,
             app_update::check_latest_app_release,
             app_update::open_app_release_page,
@@ -109,15 +106,9 @@ pub fn run() {
             data::provider_history::append_provider_metric_history,
             data::provider_history::list_provider_metric_history,
             data::provider_history::clear_provider_metric_history,
-            data::provider_history::get_provider_history_cursor,
-            data::provider_history::append_provider_history_page,
             notifications::system_notification_permission,
             notifications::request_system_notification_permission,
             notifications::send_system_notification,
-            komari_console::komari_console_mode,
-            komari_console::prepare_mobile_komari_console,
-            komari_console::cancel_mobile_komari_console,
-            komari_console::open_mobile_komari_console,
             mcp::mcp_status,
             mcp::mcp_detect_agents,
             mcp::mcp_connect_agents,
@@ -184,17 +175,13 @@ pub fn run() {
             data::probe_persistence::delete_probe_snapshots,
             data::workspace_inventory::list_workspace_inventory_snapshots,
             data::workspace_inventory::upsert_workspace_inventory_snapshot,
-            data::workspace_inventory::delete_workspace_inventory_snapshot,
             data::workspace_inventory::clear_workspace_inventory_snapshots,
             data::workspace_inventory::list_public_ip_locations,
             data::workspace_inventory::upsert_public_ip_location,
-            data::workspace_inventory::clear_public_ip_locations,
             data::workspace_inventory::list_workspace_inventory_host_states,
             data::workspace_inventory::upsert_workspace_inventory_host_state,
-            data::workspace_inventory::clear_workspace_inventory_host_states,
             data::workspace_inventory::list_workspace_tool_statuses,
             data::workspace_inventory::upsert_workspace_tool_status,
-            data::workspace_inventory::clear_workspace_tool_statuses,
             data::server_monitor::list_server_monitor_latest,
             data::server_monitor::list_server_monitor_history,
             data::server_monitor::save_server_monitor_result,
@@ -246,7 +233,6 @@ pub fn run() {
             sync::peer::sync_remove_trusted_peer,
             sync::peer::sync_start_server,
             sync::peer::sync_server_status,
-            sync::peer::mdns_diagnose,
             sync::peer_pairing::sync_send_pair_request,
             sync::peer_pairing::sync_accept_pair,
             sync::peer_pairing::sync_resolve_outgoing_pair,
@@ -316,7 +302,6 @@ pub fn run() {
             companion::companion_set_peer_permissions,
             companion::companion_add_peer_route,
             companion::companion_server_status,
-            companion::companion_server_clients,
             companion::companion_set_server_enabled,
             companion::companion_kick_client,
             companion::companion_publish_ai_state,

@@ -8,7 +8,6 @@ import { listPersistedProbeSnapshots, toPersistedProbeSnapshotPayload, type Pers
 import { createProbeObservation, type ProbeSnapshot } from '@/lib/probe-provider'
 import { invoke } from '@tauri-apps/api/core'
 
-vi.mock('./shellbeam-agent-panel', () => ({ ShellbeamAgentPanel: () => null }))
 vi.mock('@/lib/probe-persistence', async (original) => ({ ...await original<typeof import('@/lib/probe-persistence')>(), listPersistedProbeSnapshots: vi.fn(async () => []) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
 
