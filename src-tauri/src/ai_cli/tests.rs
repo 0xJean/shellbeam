@@ -385,6 +385,20 @@ fn scratch_policy_files_deny_tools_for_cursor_and_devin() {
     let devin_deny = devin_policy["permissions"]["deny"].as_array().unwrap();
     assert!(devin_deny.iter().any(|v| v == "Read(**)"));
     assert!(devin_deny.iter().any(|v| v == "Exec(**)"));
+    assert!(devin_deny.iter().any(|v| v == "MCP(*)"));
+
+    let gemini_scratch = Scratch::create().unwrap();
+    write_scratch_policy_files(Backend::GeminiCli, &gemini_scratch.0).unwrap();
+    let gemini_policy: Value = serde_json::from_str(
+        &std::fs::read_to_string(gemini_scratch.0.join(".gemini/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(gemini_policy["mcpServers"].as_object().unwrap().is_empty());
+    assert!(gemini_policy["tools"]["exclude"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "*"));
 }
 #[cfg(unix)]
 fn fixture() -> (Scratch, PathBuf) {

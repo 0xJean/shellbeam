@@ -207,15 +207,11 @@ pub(crate) fn revoke_vault_clients(
         }
         return Ok(revoked);
     }
-    // Scoped so the jobs and settings locks are never held together.
-    if state
-        .jobs
-        .lock()
-        .map_err(|_| "MCP_STATE_UNAVAILABLE")?
-        .active
-        .iter()
-        .any(|(vault, _)| vault == vault_id)
-    {
+    // Canonical lock order across MCP is `jobs` -> `settings` (matching `submit` -> `recheck_connection`
+    // and `prepare_reset` -> `shutdown`). Holding `jobs` while updating `settings` eliminates the TOCTOU
+    // window where a concurrent `submit` could start an operation while this vault's clients are revoked.
+    let jobs = state.jobs.lock().map_err(|_| "MCP_STATE_UNAVAILABLE")?;
+    if jobs.active.iter().any(|(vault, _)| vault == vault_id) {
         return Err("MCP_BUSY: wait for remote operations in this Vault to finish".into());
     }
     let mut settings = state.settings.lock().map_err(|_| "MCP_STATE_UNAVAILABLE")?;
@@ -227,6 +223,8 @@ pub(crate) fn revoke_vault_clients(
     next.clients.retain(|client| client.vault_id != vault_id);
     persist(app, &next)?;
     *settings = next;
+    drop(settings);
+    drop(jobs);
     Ok(revoked)
 }
 
@@ -294,11 +292,9 @@ pub(crate) fn revoke_vault_host_grants(
         }
         return Ok(affected);
     }
-    // Scoped so the jobs and settings locks are never held together.
-    if state
-        .jobs
-        .lock()
-        .map_err(|_| "MCP_STATE_UNAVAILABLE")?
+    // Hold `jobs` -> `settings` together (canonical lock order) to prevent TOCTOU with concurrent `submit`.
+    let jobs = state.jobs.lock().map_err(|_| "MCP_STATE_UNAVAILABLE")?;
+    if jobs
         .active
         .iter()
         .any(|(vault, host)| vault == vault_id && host_ids.contains(host))
@@ -313,6 +309,8 @@ pub(crate) fn revoke_vault_host_grants(
     }
     persist(app, &next)?;
     *settings = next;
+    drop(settings);
+    drop(jobs);
     Ok(affected)
 }
 
@@ -1632,7 +1630,19 @@ fn call(app: &tauri::AppHandle, client: &Client, tool: &str, args: Value) -> Res
                 .ok_or("HOST_NOT_FOUND")?;
             client.authorize_host(host)?;
         }
-        let all = store::list_project_deployments(app, &client.id, host_id)?;
+        let mut all = store::list_project_deployments(app, &client.id, host_id)?;
+        if host_id.is_none() {
+            let authorized_host_ids: std::collections::HashSet<&str> = hosts
+                .iter()
+                .filter(|host| client.authorize_host(host).is_ok())
+                .map(|host| host.id.as_str())
+                .collect();
+            all.retain(|item| {
+                item["hostId"]
+                    .as_str()
+                    .is_some_and(|id| authorized_host_ids.contains(id))
+            });
+        }
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         let limit = args["limit"].as_u64().unwrap_or(100).clamp(1, 500) as usize;
         let total = all.len();

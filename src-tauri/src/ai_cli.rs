@@ -745,7 +745,9 @@ fn cli_args(backend: Backend, model: &str, effort: &str) -> Vec<String> {
     args
 }
 const CURSOR_DENY_POLICY: &str = r#"{"permissions":{"allow":[],"deny":["Read(**)","Write(**)","Edit(**)","Shell(*)","WebFetch(*)","WebSearch(*)","MCP(*)"]}}"#;
-const DEVIN_DENY_CONFIG: &str = r#"{"permissions":{"deny":["Read(**)","Write(**)","Edit(**)","Exec(**)","Glob(**)","Grep(**)","WebFetch(**)","WebSearch(**)"]}}"#;
+const DEVIN_DENY_CONFIG: &str = r#"{"permissions":{"allow":[],"deny":["Read(**)","Write(**)","Edit(**)","Exec(**)","Glob(**)","Grep(**)","WebFetch(**)","WebSearch(*)","MCP(*)"]}}"#;
+const GEMINI_DENY_SETTINGS: &str =
+    r#"{"mcpServers":{},"tools":{"exclude":["*"]},"excludeTools":["*"]}"#;
 
 fn write_scratch_policy_files(backend: Backend, scratch: &Path) -> Result<(), String> {
     match backend {
@@ -762,7 +764,16 @@ fn write_scratch_policy_files(backend: Backend, scratch: &Path) -> Result<(), St
             )
             .map_err(|_| "failed")?;
         }
-        Backend::ClaudeCode | Backend::CodexCli | Backend::GeminiCli | Backend::OpencodeCli => {}
+        Backend::GeminiCli => {
+            let gemini_dir = scratch.join(".gemini");
+            std::fs::create_dir_all(&gemini_dir).map_err(|_| "failed")?;
+            std::fs::write(
+                gemini_dir.join("settings.json"),
+                GEMINI_DENY_SETTINGS.as_bytes(),
+            )
+            .map_err(|_| "failed")?;
+        }
+        Backend::ClaudeCode | Backend::CodexCli | Backend::OpencodeCli => {}
     }
     Ok(())
 }

@@ -284,17 +284,36 @@ fn hosts_changed_with_job(
             }
             Some(values) if values != row.desired => {
                 values.validate()?;
-                // Preserve the prior intent and its audit before superseding it.
-                if row.status != "synced" {
-                    row.status = "disabled".into();
-                    save(db, &mut row)?;
-                    event(
-                        db,
-                        &row,
-                        "superseded; remote outcome may require reconciliation",
-                    )?;
+                let was_conflict = row.status == "conflict" && !row.conflicts.is_empty();
+                if was_conflict {
+                    // Re-evaluate conflicts against the saved remote snapshot so editing an
+                    // unrelated field can never silently bypass an unresolved conflict gate.
+                    let (_, remaining) = merge(row.baseline.as_ref(), &values, &row.remote);
+                    row.desired = values;
+                    if !remaining.is_empty() {
+                        row.conflicts = remaining;
+                        save(db, &mut row)?;
+                        event(
+                            db,
+                            &row,
+                            "metadata edit recorded; conflict still requires resolution",
+                        )?;
+                        continue;
+                    }
+                    row.conflicts.clear();
+                } else {
+                    if row.status != "synced" {
+                        // Preserve the prior intent and its audit before superseding it.
+                        row.status = "disabled".into();
+                        save(db, &mut row)?;
+                        event(
+                            db,
+                            &row,
+                            "superseded; remote outcome may require reconciliation",
+                        )?;
+                    }
+                    row.desired = values;
                 }
-                row.desired = values;
                 row.job_id = jobs
                     .entry(row.host_id.clone())
                     .or_insert_with(|| Uuid::new_v4().to_string())
@@ -575,6 +594,9 @@ fn action(db: &Connection, input: MetadataAction) -> Result<MetadataBinding> {
             row.next_attempt_at = now_unix_ms() + 30_000 * (1i64 << row.attempts.min(5));
         }
         "retry" => {
+            if row.status == "conflict" || !row.conflicts.is_empty() {
+                return Err("METADATA_CONFLICT_RESOLUTION_REQUIRED".into());
+            }
             if row.error_code.as_deref() == Some("identity-changed") {
                 return Err("METADATA_REBIND_REQUIRED".into());
             }
@@ -1350,6 +1372,88 @@ mod tests {
         );
         let result: String = db.query_row("SELECT json_extract(body,'$.status') FROM host_metadata_events ORDER BY seq DESC LIMIT 1", [], |r| r.get(0)).unwrap();
         assert_eq!(result, "completed");
+    }
+
+    #[test]
+    fn c18_conflict_gate_cannot_be_bypassed_by_retry_or_unrelated_field_edit() {
+        let mut db = setup();
+        enabled(&mut db, values("WEB", "prod"));
+        let edited = edit(&mut db, "mine");
+        // Local changed `name` to "mine" while remote changed `name` to "theirs" -> conflict
+        let conflicted = perform(&mut db, &edited, "observe", Some(values("theirs", "prod")));
+        assert_eq!(conflicted.status, "conflict");
+        assert!(conflicted.conflicts.contains(&"name".to_string()));
+
+        // `retry` must NEVER bypass conflict resolution
+        let tx = db.transaction().unwrap();
+        let retry_err = action(
+            &tx,
+            MetadataAction {
+                session: 0,
+                vault_id: "v".into(),
+                id: conflicted.id.clone(),
+                expected_version: conflicted.version,
+                action: "retry".into(),
+                remote: None,
+                error_code: None,
+                choices: None,
+            },
+        )
+        .unwrap_err();
+        drop(tx);
+        assert_eq!(retry_err, "METADATA_CONFLICT_RESOLUTION_REQUIRED");
+
+        // Editing an unrelated field (`group` / `tags`) while `name` is conflicted must keep conflict status!
+        let tx = db.transaction().unwrap();
+        begin_host_write(&tx, "v").unwrap();
+        tx.execute(
+            "UPDATE workspace_hosts SET host_group='staging', tags_json='[\"blue\"]' WHERE vault_id='v' AND id='h'",
+            [],
+        )
+        .unwrap();
+        hosts_changed(&tx, "v").unwrap();
+        end_host_write(&tx, "v").unwrap();
+        tx.commit().unwrap();
+
+        let after_edit = rows(&db, "v").unwrap().remove(0);
+        assert_eq!(after_edit.status, "conflict");
+        assert!(after_edit.conflicts.contains(&"name".to_string()));
+        assert_eq!(after_edit.desired.group, "staging");
+    }
+
+    mod wave0_merge_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn arb_meta() -> impl Strategy<Value = Metadata> {
+            (
+                "[a-z]{1,8}",
+                "[a-z]{1,8}",
+                proptest::collection::vec("[a-z]{1,6}", 0..4),
+            )
+                .prop_map(|(name, group, mut tags)| {
+                    tags.sort();
+                    tags.dedup();
+                    Metadata { name, group, tags }
+                })
+        }
+
+        proptest! {
+            #[test]
+            fn three_way_merge_conflict_set_is_symmetric_and_reflexive(
+                base in proptest::option::of(arb_meta()),
+                local in arb_meta(),
+                remote in arb_meta(),
+            ) {
+                let (merged_same, conflicts_same) = merge(base.as_ref(), &local, &local);
+                prop_assert!(conflicts_same.is_empty());
+                prop_assert_eq!(merged_same, local.clone());
+
+                let (_, c_lr) = merge(base.as_ref(), &local, &remote);
+                let (_, c_rl) = merge(base.as_ref(), &remote, &local);
+                prop_assert_eq!(c_lr, c_rl);
+            }
+        }
     }
 }
 

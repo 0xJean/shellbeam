@@ -81,27 +81,33 @@ pub fn sync_remove_trusted_peer(
     app: tauri::AppHandle,
     payload: SyncRemovePeerRequest,
 ) -> Result<(), String> {
-    let mut state =
-        load_sync_state(&app).map_err(|err| standard_error_from_raw("sync", "remove peer", err))?;
-    let before = state.trusted_peers.len();
-    state
-        .trusted_peers
-        .retain(|p| p.peer_device_id != payload.peer_device_id);
-    if state.trusted_peers.len() == before {
-        return Err(standard_error_payload(
-            "not_found",
-            "sync",
-            false,
-            "Trusted peer not found",
-            None,
-        ));
-    }
-    state
-        .cursors
-        .retain(|c| c.peer_device_id != payload.peer_device_id);
-    state.last_sync_at = Some(now_unix_ms());
-    save_sync_state(&app, &state)
-        .map_err(|err| standard_error_from_raw("sync", "remove peer", err))?;
+    super::update_sync_state(&app, |state| {
+        let before = state.trusted_peers.len();
+        state
+            .trusted_peers
+            .retain(|p| p.peer_device_id != payload.peer_device_id);
+        if state.trusted_peers.len() == before {
+            return Err(standard_error_payload(
+                "not_found",
+                "sync",
+                false,
+                "Trusted peer not found",
+                None,
+            ));
+        }
+        state
+            .cursors
+            .retain(|c| c.peer_device_id != payload.peer_device_id);
+        state.last_sync_at = Some(now_unix_ms());
+        Ok(())
+    })
+    .map_err(|err| {
+        if err.starts_with('{') {
+            err
+        } else {
+            standard_error_from_raw("sync", "remove peer", err)
+        }
+    })?;
     use tauri::Manager;
     if let Some(server) = app.try_state::<crate::companion::server::CompanionServerState>() {
         server.kick_peer(&app, &payload.peer_device_id);

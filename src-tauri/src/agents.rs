@@ -235,27 +235,319 @@ fn extract_client_id_from_opencode_entry(entry: &Value) -> Option<String> {
     extract_client_id_from_args_array(cmd)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TomlMultiline {
+    None,
+    Basic,
+    Literal,
+}
+
+fn advance_toml_multiline_state(line: &str, state: &mut TomlMultiline) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_double = false;
+    let mut in_single = false;
+    while i < bytes.len() {
+        match *state {
+            TomlMultiline::Basic => {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i..].starts_with(b"\"\"\"") {
+                    let mut quotes = 3;
+                    while i + quotes < bytes.len() && bytes[i + quotes] == b'"' && quotes < 5 {
+                        quotes += 1;
+                    }
+                    *state = TomlMultiline::None;
+                    i += quotes;
+                    continue;
+                }
+                i += 1;
+            }
+            TomlMultiline::Literal => {
+                if bytes[i..].starts_with(b"'''") {
+                    let mut quotes = 3;
+                    while i + quotes < bytes.len() && bytes[i + quotes] == b'\'' && quotes < 5 {
+                        quotes += 1;
+                    }
+                    *state = TomlMultiline::None;
+                    i += quotes;
+                    continue;
+                }
+                i += 1;
+            }
+            TomlMultiline::None => {
+                if in_double {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        in_double = false;
+                    }
+                    i += 1;
+                } else if in_single {
+                    if bytes[i] == b'\'' {
+                        in_single = false;
+                    }
+                    i += 1;
+                } else if bytes[i] == b'#' {
+                    break;
+                } else if bytes[i..].starts_with(b"\"\"\"") {
+                    *state = TomlMultiline::Basic;
+                    i += 3;
+                } else if bytes[i..].starts_with(b"'''") {
+                    *state = TomlMultiline::Literal;
+                    i += 3;
+                } else if bytes[i] == b'"' {
+                    in_double = true;
+                    i += 1;
+                } else if bytes[i] == b'\'' {
+                    in_single = true;
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Parses a TOML array of basic (`"..."`) or literal (`'...'`) strings, supporting
+/// trailing commas and inline comments.
+fn parse_toml_string_array(raw: &str) -> Option<Vec<String>> {
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix('[')?.strip_suffix(']')?;
+    let mut items = Vec::new();
+    let chars: Vec<char> = inner.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && (chars[i].is_whitespace() || chars[i] == ',') {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        if chars[i] == '#' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        match chars[i] {
+            '"' => {
+                i += 1;
+                let mut s = String::new();
+                let mut closed = false;
+                while i < chars.len() {
+                    if chars[i] == '\\' {
+                        i += 1;
+                        if i >= chars.len() {
+                            return None;
+                        }
+                        match chars[i] {
+                            '"' => s.push('"'),
+                            '\\' => s.push('\\'),
+                            'n' => s.push('\n'),
+                            'r' => s.push('\r'),
+                            't' => s.push('\t'),
+                            other => s.push(other),
+                        }
+                        i += 1;
+                    } else if chars[i] == '"' {
+                        closed = true;
+                        i += 1;
+                        break;
+                    } else {
+                        s.push(chars[i]);
+                        i += 1;
+                    }
+                }
+                if !closed {
+                    return None;
+                }
+                items.push(s);
+            }
+            '\'' => {
+                i += 1;
+                let mut s = String::new();
+                let mut closed = false;
+                while i < chars.len() {
+                    if chars[i] == '\'' {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    s.push(chars[i]);
+                    i += 1;
+                }
+                if !closed {
+                    return None;
+                }
+                items.push(s);
+            }
+            _ => return None,
+        }
+    }
+    Some(items)
+}
+
+fn extract_client_id_from_string_slice(items: &[String]) -> Option<String> {
+    let idx = items.iter().position(|v| v == "--mcp-stdio")?;
+    items.get(idx + 2).cloned()
+}
+
+fn parse_toml_key_path(lhs: &str) -> Option<Vec<String>> {
+    let fake_header = format!("[{}]", lhs.trim());
+    parse_toml_table_header(&fake_header)
+}
+
+fn extract_args_from_inline_table(val: &str) -> Option<Vec<String>> {
+    let trimmed = val.trim();
+    let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut entries = Vec::new();
+    for (idx, ch) in inner.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    entries.push(inner[start..idx].trim());
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    entries.push(inner[start..].trim());
+    for entry in entries {
+        if let Some((k, v)) = entry.split_once('=') {
+            if parse_toml_key_path(k).as_deref() == Some(&["args".to_string()]) {
+                return parse_toml_string_array(v);
+            }
+        }
+    }
+    None
+}
+
+fn toml_bracket_delta(line: &str) -> i32 {
+    let mut delta = 0i32;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for ch in strip_toml_inline_comment(line).chars() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '[' | '{' => delta += 1,
+                ']' | '}' => delta -= 1,
+                _ => {}
+            }
+        }
+    }
+    delta
+}
+
 fn inspect_codex_toml_entry(raw: &str) -> (bool, Option<String>) {
-    let mut in_section = false;
+    let mut ml_state = TomlMultiline::None;
+    let mut current_table: Vec<String> = Vec::new();
     let mut found = false;
     let mut client_id = None;
+    let mut collecting_args: Option<(String, i32)> = None;
+
     for line in raw.lines() {
+        let was_multiline = ml_state != TomlMultiline::None;
+        advance_toml_multiline_state(line, &mut ml_state);
+        if was_multiline {
+            continue;
+        }
+
+        if let Some((ref mut buf, ref mut depth)) = collecting_args {
+            buf.push('\n');
+            buf.push_str(strip_toml_inline_comment(line));
+            *depth += toml_bracket_delta(line);
+            if *depth <= 0 {
+                if let Some(items) = parse_toml_string_array(buf) {
+                    client_id = extract_client_id_from_string_slice(&items);
+                }
+                collecting_args = None;
+            }
+            continue;
+        }
+
         if let Some(segments) = parse_toml_table_header(line) {
-            in_section =
-                segments.len() == 2 && segments[0] == "mcp_servers" && segments[1] == "shellbeam";
-            if in_section {
+            current_table = segments;
+            if current_table.len() == 2
+                && current_table[0] == "mcp_servers"
+                && current_table[1] == "shellbeam"
+            {
                 found = true;
             }
             continue;
         }
-        if in_section {
-            let trimmed = strip_toml_inline_comment(line).trim();
-            if let Some(rest) = trimmed.strip_prefix("args") {
-                if let Some((_, val)) = rest.split_once('=') {
-                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(val.trim()) {
-                        client_id = extract_client_id_from_args_array(&arr);
-                    }
+
+        let trimmed = strip_toml_inline_comment(line).trim();
+        let Some((lhs, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let Some(key_segs) = parse_toml_key_path(lhs) else {
+            continue;
+        };
+        let mut full_key = current_table.clone();
+        full_key.extend(key_segs);
+
+        if full_key.len() == 2 && full_key[0] == "mcp_servers" && full_key[1] == "shellbeam" {
+            found = true;
+            if let Some(items) = extract_args_from_inline_table(rhs) {
+                client_id = extract_client_id_from_string_slice(&items);
+            }
+        } else if full_key.len() == 3
+            && full_key[0] == "mcp_servers"
+            && full_key[1] == "shellbeam"
+            && full_key[2] == "args"
+        {
+            found = true;
+            let rhs_trim = rhs.trim();
+            let depth = toml_bracket_delta(rhs_trim);
+            if depth <= 0 {
+                if let Some(items) = parse_toml_string_array(rhs_trim) {
+                    client_id = extract_client_id_from_string_slice(&items);
                 }
+            } else {
+                collecting_args = Some((rhs_trim.to_string(), depth));
             }
         }
     }
@@ -604,21 +896,62 @@ fn is_shellbeam_toml_table(segments: &[String]) -> bool {
 
 fn strip_codex_shellbeam_sections(existing: &str) -> (String, bool) {
     let mut kept: Vec<&str> = Vec::new();
-    let mut skipping = false;
+    let mut ml_state = TomlMultiline::None;
+    let mut current_table: Vec<String> = Vec::new();
+    let mut skipping_table = false;
+    let mut skipping_value_depth: i32 = 0;
     let mut removed = false;
 
     for line in existing.lines() {
+        let was_multiline = ml_state != TomlMultiline::None;
+        advance_toml_multiline_state(line, &mut ml_state);
+
+        if was_multiline {
+            if !skipping_table && skipping_value_depth == 0 {
+                kept.push(line);
+            }
+            continue;
+        }
+
+        if skipping_value_depth > 0 {
+            skipping_value_depth = (skipping_value_depth + toml_bracket_delta(line)).max(0);
+            continue;
+        }
+
         if let Some(segments) = parse_toml_table_header(line) {
             if is_shellbeam_toml_table(&segments) {
-                skipping = true;
+                skipping_table = true;
+                current_table = segments;
                 removed = true;
                 continue;
             }
-            skipping = false;
-        }
-        if !skipping {
+            skipping_table = false;
+            current_table = segments;
             kept.push(line);
+            continue;
         }
+
+        if skipping_table {
+            continue;
+        }
+
+        // Also strip inline-table or dotted-key definitions under `[mcp_servers]` or root,
+        // e.g. `[mcp_servers]\nshellbeam = { ... }` or `mcp_servers.shellbeam = { ... }`,
+        // so appending `[mcp_servers.shellbeam]` never creates a duplicate-key TOML error.
+        let trimmed = strip_toml_inline_comment(line).trim();
+        if let Some((lhs, rhs)) = trimmed.split_once('=') {
+            if let Some(key_segs) = parse_toml_key_path(lhs) {
+                let mut full_key = current_table.clone();
+                full_key.extend(key_segs);
+                if is_shellbeam_toml_table(&full_key) {
+                    removed = true;
+                    skipping_value_depth = toml_bracket_delta(rhs).max(0);
+                    continue;
+                }
+            }
+        }
+
+        kept.push(line);
     }
 
     while kept.last().is_some_and(|l| l.trim().is_empty()) {
@@ -976,5 +1309,76 @@ mod tests {
         let mode = fs::metadata(&real_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode & 0o077, 0);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    mod wave0_toml_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn c13_multiline_strings_with_fake_headers_are_preserved_byte_for_byte(
+                prefix_note in "[a-zA-Z0-9 _.-]{1,20}",
+                suffix_note in "[a-zA-Z0-9 _.-]{1,20}",
+                client_id in "[a-z0-9-]{4,16}",
+            ) {
+                let raw = format!(
+                    "model = \"gpt-5\"\nprompt = \"\"\"\n{prefix_note}\n[mcp_servers.shellbeam]\n{suffix_note}\n\"\"\"\n\n[other_section]\nkeep = true\n"
+                );
+                let (found, cid) = inspect_codex_toml_entry(&raw);
+                prop_assert!(!found);
+                prop_assert_eq!(cid, None);
+
+                let expected_block = format!("{prefix_note}\n[mcp_servers.shellbeam]\n{suffix_note}");
+                let args = vec!["--mcp-stdio".into(), "/tmp/ep.json".into(), client_id.clone()];
+                let merged = merge_codex_toml(&raw, "/app/shellbeam", &args, "tok-123");
+                let merged_keeps_block = merged.contains(&expected_block);
+                let merged_keeps_other = merged.contains("[other_section]\nkeep = true");
+                prop_assert!(merged_keeps_block);
+                prop_assert!(merged_keeps_other);
+                let (found_after, cid_after) = inspect_codex_toml_entry(&merged);
+                prop_assert!(found_after);
+                prop_assert_eq!(cid_after, Some(client_id));
+
+                let (removed, did_remove) = remove_codex_toml(&merged);
+                prop_assert!(did_remove);
+                let removed_keeps_block = removed.contains(&expected_block);
+                let removed_keeps_other = removed.contains("[other_section]\nkeep = true");
+                prop_assert!(removed_keeps_block);
+                prop_assert!(removed_keeps_other);
+            }
+
+            #[test]
+            fn c13_single_quoted_args_and_inline_tables_are_parsed_and_replaced_without_duplicates(
+                client_id in "[a-z0-9-]{4,16}",
+                next_id in "[a-z0-9-]{4,16}",
+            ) {
+                // Single-quoted TOML literal strings
+                let single_quoted = format!(
+                    "[mcp_servers.shellbeam]\ncommand = '/app/shellbeam'\nargs = ['--mcp-stdio', '/tmp/ep.json', '{client_id}',]\n"
+                );
+                let (found, cid) = inspect_codex_toml_entry(&single_quoted);
+                prop_assert!(found);
+                prop_assert_eq!(cid, Some(client_id.clone()));
+
+                // Inline table under [mcp_servers]
+                let inline_table = format!(
+                    "[mcp_servers]\nother = {{ command = \"npx\" }}\nshellbeam = {{ command = \"/app\", args = ['--mcp-stdio', '/tmp/ep', '{client_id}'] }}\n"
+                );
+                let (found_inline, cid_inline) = inspect_codex_toml_entry(&inline_table);
+                prop_assert!(found_inline);
+                prop_assert_eq!(cid_inline, Some(client_id));
+
+                let args = vec!["--mcp-stdio".into(), "/tmp/ep".into(), next_id.clone()];
+                let merged = merge_codex_toml(&inline_table, "/app/new", &args, "tok");
+                let keeps_other = merged.contains("other = { command = \"npx\" }");
+                let stripped_inline = !merged.contains("shellbeam = {");
+                prop_assert!(keeps_other);
+                prop_assert!(stripped_inline);
+                prop_assert_eq!(merged.matches("[mcp_servers.shellbeam]").count(), 1);
+                let (_, cid_merged) = inspect_codex_toml_entry(&merged);
+                prop_assert_eq!(cid_merged, Some(next_id));
+            }
+        }
     }
 }

@@ -107,6 +107,11 @@ pub fn select(
         if authorized.identity != identity(&selected, hosts)? {
             return Err("CONNECTION_CHANGED: re-authorize in ShellBeam".into());
         }
+    } else if selected.jump_host_id.is_some() {
+        return Err(
+            "HOST_CHANGED: jump-host routes require explicit connection authorization in ShellBeam"
+                .into(),
+        );
     } else if default_id(&selected) != default_id(host)
         || policy::identity(&selected) != policy::identity(host)
     {
@@ -212,5 +217,20 @@ mod tests {
         assert!(select(&client, &host, Some("admin"), &[host.clone(), jump]).is_err());
         host.created_at = 2;
         assert!(select(&client, &host, Some("admin"), &hosts).is_err());
+    }
+
+    #[test]
+    fn c16_legacy_grants_cannot_bypass_jump_host_identity_binding() {
+        let (mut host, mut client) = fixture();
+        let mut jump = host.clone();
+        jump.id = "jump".into();
+        jump.connections = None;
+        jump.default_connection_id = None;
+        host.jump_host_id = Some(jump.id.clone());
+        host.connections.as_mut().unwrap()[0].jump_host_id = Some(jump.id.clone());
+        client.hosts[0].identity = policy::identity(&host);
+        client.hosts[0].connections = None; // legacy grant
+        let hosts = vec![host.clone(), jump];
+        assert!(select(&client, &host, None, &hosts).is_err());
     }
 }

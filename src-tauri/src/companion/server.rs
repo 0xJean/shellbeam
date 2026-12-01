@@ -45,9 +45,13 @@ struct ActiveClientEntry {
     cancel_all: Arc<AtomicBool>,
 }
 
+struct CompanionServerInner {
+    enabled: bool,
+    clients: HashMap<String, ActiveClientEntry>,
+}
+
 pub struct CompanionServerState {
-    enabled: AtomicBool,
-    clients: Mutex<HashMap<String, ActiveClientEntry>>,
+    inner: Mutex<CompanionServerInner>,
 }
 
 impl Default for CompanionServerState {
@@ -55,37 +59,56 @@ impl Default for CompanionServerState {
         Self {
             // Only desktop OSes act as Companion Bridge hosts by default.
             // Mobile/tablet devices (including unfolded foldables and iPads) act as clients.
-            enabled: AtomicBool::new(!cfg!(any(target_os = "android", target_os = "ios"))),
-            clients: Mutex::new(HashMap::new()),
+            inner: Mutex::new(CompanionServerInner {
+                enabled: !cfg!(any(target_os = "android", target_os = "ios")),
+                clients: HashMap::new(),
+            }),
         }
     }
 }
 
 impl CompanionServerState {
     pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Acquire)
+        self.inner
+            .lock()
+            .map(|guard| guard.enabled)
+            .unwrap_or(false)
     }
 
     pub fn set_enabled(&self, app: &tauri::AppHandle, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Release);
-        if !enabled {
-            self.kick_all(app);
+        let entries: Vec<ActiveClientEntry> = {
+            let Ok(mut guard) = self.inner.lock() else {
+                return;
+            };
+            guard.enabled = enabled;
+            if !enabled {
+                guard.clients.drain().map(|(_, v)| v).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if !entries.is_empty() {
+            for entry in entries {
+                entry.cancel_all.store(true, Ordering::Release);
+                let _ = entry.stream.shutdown(Shutdown::Both);
+            }
+            self.emit_clients_changed(app);
         }
     }
 
     pub fn list_clients(&self) -> Vec<ConnectedCompanionClient> {
-        self.clients
+        self.inner
             .lock()
-            .map(|map| map.values().map(|e| e.info.clone()).collect())
+            .map(|guard| guard.clients.values().map(|e| e.info.clone()).collect())
             .unwrap_or_default()
     }
 
     pub fn kick_client(&self, app: &tauri::AppHandle, conn_id: &str) -> bool {
         let removed = self
-            .clients
+            .inner
             .lock()
             .ok()
-            .and_then(|mut map| map.remove(conn_id));
+            .and_then(|mut guard| guard.clients.remove(conn_id));
         if let Some(entry) = removed {
             entry.cancel_all.store(true, Ordering::Release);
             let _ = entry.stream.shutdown(Shutdown::Both);
@@ -98,10 +121,12 @@ impl CompanionServerState {
 
     pub fn kick_peer(&self, app: &tauri::AppHandle, peer_device_id: &str) {
         let ids: Vec<String> = self
-            .clients
+            .inner
             .lock()
-            .map(|map| {
-                map.iter()
+            .map(|guard| {
+                guard
+                    .clients
+                    .iter()
                     .filter(|(_, e)| e.info.peer_device_id == peer_device_id)
                     .map(|(id, _)| id.clone())
                     .collect()
@@ -112,45 +137,44 @@ impl CompanionServerState {
         }
     }
 
-    pub fn kick_all(&self, app: &tauri::AppHandle) {
-        let entries: Vec<ActiveClientEntry> = self
-            .clients
-            .lock()
-            .map(|mut map| map.drain().map(|(_, v)| v).collect())
-            .unwrap_or_default();
-        for entry in entries {
-            entry.cancel_all.store(true, Ordering::Release);
-            let _ = entry.stream.shutdown(Shutdown::Both);
-        }
-        self.emit_clients_changed(app);
-    }
-
-    fn register_client(
+    /// Atomically verifies `enabled` and registers the client under a single lock,
+    /// eliminating the TOCTOU window where `set_enabled(false)` could race with registration.
+    fn try_register_client(
         &self,
         app: &tauri::AppHandle,
         info: ConnectedCompanionClient,
         stream: TcpStream,
         cancel_all: Arc<AtomicBool>,
-    ) {
-        if let Ok(mut map) = self.clients.lock() {
-            map.insert(
-                info.conn_id.clone(),
-                ActiveClientEntry {
-                    info,
-                    stream,
-                    cancel_all,
-                },
-            );
+    ) -> bool {
+        let registered = if let Ok(mut guard) = self.inner.lock() {
+            if !guard.enabled {
+                false
+            } else {
+                guard.clients.insert(
+                    info.conn_id.clone(),
+                    ActiveClientEntry {
+                        info,
+                        stream,
+                        cancel_all,
+                    },
+                );
+                true
+            }
+        } else {
+            false
+        };
+        if registered {
+            self.emit_clients_changed(app);
         }
-        self.emit_clients_changed(app);
+        registered
     }
 
     fn unregister_client(&self, app: &tauri::AppHandle, conn_id: &str) {
         let removed = self
-            .clients
+            .inner
             .lock()
             .ok()
-            .and_then(|mut map| map.remove(conn_id));
+            .and_then(|mut guard| guard.clients.remove(conn_id));
         if removed.is_some() {
             self.emit_clients_changed(app);
         }
@@ -158,6 +182,25 @@ impl CompanionServerState {
 
     fn emit_clients_changed(&self, app: &tauri::AppHandle) {
         let _ = app.emit("companion:clients-changed", self.list_clients());
+    }
+}
+
+/// Authorizes an AI CLI cancellation request from a companion peer:
+/// requires `allow_ai_cli` AND ownership of `request_id` on this connection so a
+/// zero-permission or different peer can never cancel desktop-originated AI jobs.
+pub(crate) fn authorize_ai_cli_cancel(
+    perms: &PeerBridgePermissions,
+    active_jobs: &HashMap<String, Arc<AtomicBool>>,
+    request_id: &str,
+) -> Result<bool, &'static str> {
+    if !perms.allow_ai_cli {
+        return Err("permission_denied:ai_cli");
+    }
+    if let Some(flag) = active_jobs.get(request_id) {
+        flag.store(true, Ordering::Release);
+        Ok(true)
+    } else {
+        Ok(false)
     }
 }
 
@@ -254,21 +297,26 @@ pub(crate) fn handle_bridge_upgrade(
 
     let conn_id = uuid::Uuid::new_v4().to_string();
     let cancel_all = Arc::new(AtomicBool::new(false));
-    if let Ok(stream_for_kick) = writer_stream.try_clone() {
-        server_state.register_client(
-            &app,
-            ConnectedCompanionClient {
-                conn_id: conn_id.clone(),
-                peer_device_id: peer_device_id.clone(),
-                peer_device_name: peer_name,
-                remote_addr: remote_addr
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|| "unknown".to_string()),
-                connected_at: now_unix_ms(),
-            },
-            stream_for_kick,
-            cancel_all.clone(),
-        );
+    let Ok(stream_for_kick) = writer_stream.try_clone() else {
+        let _ = writer_stream.shutdown(Shutdown::Both);
+        return;
+    };
+    if !server_state.try_register_client(
+        &app,
+        ConnectedCompanionClient {
+            conn_id: conn_id.clone(),
+            peer_device_id: peer_device_id.clone(),
+            peer_device_name: peer_name,
+            remote_addr: remote_addr
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| "unknown".to_string()),
+            connected_at: now_unix_ms(),
+        },
+        stream_for_kick,
+        cancel_all.clone(),
+    ) {
+        let _ = writer_stream.shutdown(Shutdown::Both);
+        return;
     }
 
     let (tx_frame, rx_frame) = mpsc::channel::<BridgeFrame>();
@@ -369,12 +417,16 @@ pub(crate) fn handle_bridge_upgrade(
             | BridgeFrame::Res { .. }
             | BridgeFrame::Event { .. } => {}
             BridgeFrame::Cancel { id } => {
-                if let Ok(jobs) = active_ai_jobs.lock() {
-                    if let Some(flag) = jobs.get(&id) {
-                        flag.store(true, Ordering::Release);
+                if let Some((_, perms)) = load_peer_permissions(&app, &peer_device_id) {
+                    let owned = active_ai_jobs
+                        .lock()
+                        .ok()
+                        .and_then(|jobs| authorize_ai_cli_cancel(&perms, &jobs, &id).ok())
+                        .unwrap_or(false);
+                    if owned {
+                        app.state::<AiCliState>().cancel_request(&id);
                     }
                 }
-                app.state::<AiCliState>().cancel_request(&id);
             }
             BridgeFrame::Req { id, method, params } => {
                 let res = dispatch_rpc(
@@ -545,13 +597,16 @@ fn dispatch_rpc(
                 .get("requestId")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "requestId required".to_string())?;
-            if let Ok(jobs) = active_ai_jobs.lock() {
-                if let Some(flag) = jobs.get(request_id) {
-                    flag.store(true, Ordering::Release);
-                }
+            let owned = {
+                let jobs = active_ai_jobs
+                    .lock()
+                    .map_err(|_| "ai_cli_jobs_unavailable".to_string())?;
+                authorize_ai_cli_cancel(&perms, &jobs, request_id).map_err(|err| err.to_string())?
+            };
+            if owned {
+                app.state::<AiCliState>().cancel_request(request_id);
             }
-            app.state::<AiCliState>().cancel_request(request_id);
-            Ok(serde_json::json!({ "cancelled": true }))
+            Ok(serde_json::json!({ "cancelled": owned }))
         }
         "session.list" => {
             if !perms.allow_terminal_view {
@@ -591,10 +646,22 @@ fn dispatch_rpc(
             }
             let tx_clone = tx_frame.clone();
             let conn_cancel_clone = conn_cancel.clone();
+            let fwd_app = app.clone();
+            let fwd_peer = peer_device_id.to_string();
+            let fwd_session_id = session_id.clone();
             thread::spawn(move || {
                 while !conn_cancel_clone.load(Ordering::Acquire) {
                     match rx.recv_timeout(Duration::from_millis(250)) {
                         Ok(evt) => {
+                            let still_allowed = load_peer_permissions(&fwd_app, &fwd_peer)
+                                .map(|(_, p)| p.allow_terminal_view)
+                                .unwrap_or(false);
+                            if !still_allowed {
+                                fwd_app
+                                    .state::<InteractiveSessionState>()
+                                    .detach_remote(&fwd_session_id, sub_id);
+                                break;
+                            }
                             let payload = serde_json::to_value(evt).unwrap_or_default();
                             if tx_clone
                                 .send(BridgeFrame::Event {
@@ -689,10 +756,19 @@ fn dispatch_rpc(
                 *current = Some(sub_id);
                 let tx_clone = tx_frame.clone();
                 let conn_cancel_clone = conn_cancel.clone();
+                let fwd_app = app.clone();
+                let fwd_peer = peer_device_id.to_string();
                 thread::spawn(move || {
                     while !conn_cancel_clone.load(Ordering::Acquire) {
                         match rx.recv_timeout(Duration::from_millis(250)) {
                             Ok(snapshot) => {
+                                let still_allowed = load_peer_permissions(&fwd_app, &fwd_peer)
+                                    .map(|(_, p)| p.allow_terminal_view)
+                                    .unwrap_or(false);
+                                if !still_allowed {
+                                    fwd_app.state::<CompanionAiHub>().unsubscribe(sub_id);
+                                    break;
+                                }
                                 let payload = serde_json::to_value(snapshot).unwrap_or_default();
                                 if tx_clone
                                     .send(BridgeFrame::Event {
@@ -758,5 +834,51 @@ fn dispatch_rpc(
             Ok(serde_json::json!({ "dispatched": true }))
         }
         other => Err(format!("Unknown bridge method: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn c5_cancel_requires_ai_cli_permission_and_connection_ownership(
+            allow_ai_cli in any::<bool>(),
+            allow_terminal_view in any::<bool>(),
+            allow_terminal_control in any::<bool>(),
+            owned_id in "[a-z0-9-]{4,16}",
+            foreign_id in "[a-z0-9-]{4,16}",
+        ) {
+            prop_assume!(owned_id != foreign_id);
+            let perms = PeerBridgePermissions {
+                allow_ai_cli,
+                allow_terminal_view,
+                allow_terminal_control,
+            };
+            let flag = Arc::new(AtomicBool::new(false));
+            let mut active = HashMap::new();
+            active.insert(owned_id.clone(), flag.clone());
+
+            // Foreign desktop/other-peer job ID is NEVER cancelled
+            let foreign_res = authorize_ai_cli_cancel(&perms, &active, &foreign_id);
+            if !allow_ai_cli {
+                prop_assert_eq!(foreign_res, Err("permission_denied:ai_cli"));
+            } else {
+                prop_assert_eq!(foreign_res, Ok(false));
+            }
+            prop_assert!(!flag.load(Ordering::Acquire));
+
+            // Owned job ID is cancelled ONLY if allow_ai_cli is true
+            let owned_res = authorize_ai_cli_cancel(&perms, &active, &owned_id);
+            if !allow_ai_cli {
+                prop_assert_eq!(owned_res, Err("permission_denied:ai_cli"));
+                prop_assert!(!flag.load(Ordering::Acquire));
+            } else {
+                prop_assert_eq!(owned_res, Ok(true));
+                prop_assert!(flag.load(Ordering::Acquire));
+            }
+        }
     }
 }

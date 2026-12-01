@@ -5,11 +5,54 @@ use serde::Serialize;
 use std::collections::HashSet;
 use tauri::{Emitter, Manager};
 
+use super::routes::parse_host_port;
 use super::transport::{parse_sync_secret, sync_request_peer_encrypted};
-use super::vault_approval::{authorize_export, VAULT_EXPORT_DENIED};
+use super::vault_approval::{
+    authorize_export, authorize_import, VAULT_EXPORT_DENIED, VAULT_IMPORT_DENIED,
+};
 use super::vault_ref::{resolve_vault_param, VAULT_PARAM};
-use super::{SyncChangeRecord, SyncCursorRecord};
+use super::{SyncChangeRecord, SyncCursorRecord, SyncTrustedPeer};
 use crate::storage::now_unix_ms;
+
+/// Verifies that a peer-supplied reverse-pull endpoint belongs to that trusted peer's
+/// registered endpoint or routes, preventing SSRF against arbitrary internal/external hosts.
+pub(crate) fn validate_peer_pull_endpoint(
+    peer: &SyncTrustedPeer,
+    requested_endpoint: &str,
+) -> Result<String, String> {
+    let trimmed = requested_endpoint.trim();
+    let (req_host, req_port) = parse_host_port(trimmed).ok_or_else(|| {
+        "SYNC_INVALID_ENDPOINT: pull endpoint must be host:port or iroh://".to_string()
+    })?;
+    let req_host_lower = req_host.to_ascii_lowercase();
+
+    let mut allowed: Vec<(String, u16)> = Vec::new();
+    if let Some(ep) = peer.peer_endpoint.as_deref() {
+        if let Some((h, p)) = parse_host_port(ep) {
+            allowed.push((h.to_ascii_lowercase(), p));
+        }
+    }
+    for route in &peer.routes {
+        let candidate = if route.kind == "iroh" {
+            route.host.clone()
+        } else if route.host.contains(':') && !route.host.starts_with('[') {
+            format!("[{}]:{}", route.host, route.port)
+        } else {
+            format!("{}:{}", route.host, route.port)
+        };
+        if let Some((h, p)) = parse_host_port(&candidate) {
+            allowed.push((h.to_ascii_lowercase(), p));
+        }
+    }
+    if allowed
+        .iter()
+        .any(|(h, p)| *h == req_host_lower && *p == req_port)
+    {
+        Ok(trimmed.to_string())
+    } else {
+        Err("SYNC_ENDPOINT_NOT_REGISTERED: pull endpoint does not belong to trusted peer".into())
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "ok")]
@@ -61,68 +104,70 @@ pub(crate) fn handle_request(
                     .unwrap_or(serde_json::json!([])),
             )
             .map_err(|e| format!("Invalid changes: {e}"))?;
-            let mut state = super::load_sync_state_for_transport(app)?;
-            let existing_ids: HashSet<String> =
-                state.changes.iter().map(|c| c.change_id.clone()).collect();
-            let mut applied = 0u64;
-            let next_version = state.changes.iter().map(|c| c.version).max().unwrap_or(0) + 1;
-            let mut v = next_version;
-            for mut rec in changes {
-                if existing_ids.contains(&rec.change_id) {
-                    continue;
+            let applied = super::update_sync_state(app, |state| {
+                let existing_ids: HashSet<String> =
+                    state.changes.iter().map(|c| c.change_id.clone()).collect();
+                let mut applied = 0u64;
+                let next_version = state.changes.iter().map(|c| c.version).max().unwrap_or(0) + 1;
+                let mut v = next_version;
+                for mut rec in changes {
+                    if existing_ids.contains(&rec.change_id) {
+                        continue;
+                    }
+                    rec.version = v;
+                    v += 1;
+                    state.changes.push(rec);
+                    applied += 1;
                 }
-                rec.version = v;
-                v += 1;
-                state.changes.push(rec);
-                applied += 1;
-            }
-            state.last_sync_at = Some(now_unix_ms());
-            if let Some(p) = state
-                .trusted_peers
-                .iter_mut()
-                .find(|p| p.peer_device_id == peer_device_id)
-            {
-                p.last_seen_at = now_unix_ms();
-            }
-            super::save_sync_state_for_transport(app, &state)?;
+                state.last_sync_at = Some(now_unix_ms());
+                if let Some(p) = state
+                    .trusted_peers
+                    .iter_mut()
+                    .find(|p| p.peer_device_id == peer_device_id)
+                {
+                    p.last_seen_at = now_unix_ms();
+                }
+                Ok(applied)
+            })?;
             Ok(serde_json::json!({ "applied": applied }))
         }
         "upsert_cursor" => {
             let params = params.ok_or("params required")?;
             let last_pulled_version = params.get("last_pulled_version").and_then(|v| v.as_u64());
             let last_pushed_version = params.get("last_pushed_version").and_then(|v| v.as_u64());
-            let mut state = super::load_sync_state_for_transport(app)?;
-            let now = now_unix_ms();
             let peer = peer_device_id;
-            let mut cursor = state
-                .cursors
-                .iter()
-                .find(|c| c.peer_device_id == peer)
-                .cloned()
-                .unwrap_or(SyncCursorRecord {
-                    peer_device_id: peer.to_string(),
-                    last_pulled_version: 0,
-                    last_pushed_version: 0,
-                    updated_at: now,
-                });
-            if let Some(v) = last_pulled_version {
-                cursor.last_pulled_version = v;
-            }
-            if let Some(v) = last_pushed_version {
-                cursor.last_pushed_version = v;
-            }
-            cursor.updated_at = now;
-            if let Some(ex) = state
-                .cursors
-                .iter_mut()
-                .find(|c| c.peer_device_id == cursor.peer_device_id)
-            {
-                *ex = cursor.clone();
-            } else {
-                state.cursors.push(cursor.clone());
-            }
-            state.last_sync_at = Some(now);
-            super::save_sync_state_for_transport(app, &state)?;
+            let cursor = super::update_sync_state(app, |state| {
+                let now = now_unix_ms();
+                let mut cursor = state
+                    .cursors
+                    .iter()
+                    .find(|c| c.peer_device_id == peer)
+                    .cloned()
+                    .unwrap_or(SyncCursorRecord {
+                        peer_device_id: peer.to_string(),
+                        last_pulled_version: 0,
+                        last_pushed_version: 0,
+                        updated_at: now,
+                    });
+                if let Some(v) = last_pulled_version {
+                    cursor.last_pulled_version = v;
+                }
+                if let Some(v) = last_pushed_version {
+                    cursor.last_pushed_version = v;
+                }
+                cursor.updated_at = now;
+                if let Some(ex) = state
+                    .cursors
+                    .iter_mut()
+                    .find(|c| c.peer_device_id == cursor.peer_device_id)
+                {
+                    *ex = cursor.clone();
+                } else {
+                    state.cursors.push(cursor.clone());
+                }
+                state.last_sync_at = Some(now);
+                Ok(cursor)
+            })?;
             Ok(serde_json::to_value(cursor).map_err(|e| e.to_string())?)
         }
         "get_full_backup" => {
@@ -194,6 +239,13 @@ pub(crate) fn handle_request(
                 .get("decryptedSecrets")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
             let vault_id = resolve_vault_param(app, Some(&params), true)?;
+            if decrypted_secrets
+                .as_ref()
+                .is_some_and(|secrets| !secrets.is_empty())
+                && !authorize_import(app, peer_device_id, &vault_id)
+            {
+                return Err(VAULT_IMPORT_DENIED.to_string());
+            }
             let backup: crate::data::backup::BackupPayload =
                 serde_json::from_value(params).map_err(|e| format!("parse backup payload: {e}"))?;
             let result = crate::data::backup::backup_restore_in_memory(
@@ -268,11 +320,13 @@ pub(crate) fn handle_request(
                 peer_device_id, pull_endpoint, inc_hosts, inc_snippets, inc_vault);
 
             let state = super::load_sync_state_for_transport(app)?;
-            let enc_key = state
+            let trusted_peer = state
                 .trusted_peers
                 .iter()
                 .find(|p| p.peer_device_id == peer_device_id)
-                .and_then(|p| parse_sync_secret(&p.sync_secret));
+                .ok_or_else(|| "Trusted peer not found".to_string())?;
+            let validated_endpoint = validate_peer_pull_endpoint(trusted_peer, &pull_endpoint)?;
+            let enc_key = parse_sync_secret(&trusted_peer.sync_secret);
 
             // Pass the pusher's vault ref back unchanged so it serves from its
             // own vault; resolve (and create if needed) our target after the
@@ -282,17 +336,25 @@ pub(crate) fn handle_request(
                 request[VAULT_PARAM] = vault_ref.clone();
             }
             let data = sync_request_peer_encrypted(
-                &pull_endpoint,
+                &validated_endpoint,
                 "get_full_backup",
                 request,
                 enc_key.as_ref(),
             )
-            .map_err(|e| format!("reverse-pull from {pull_endpoint}: {e}"))?;
+            .map_err(|e| format!("reverse-pull from {validated_endpoint}: {e}"))?;
             let vault_id = resolve_vault_param(app, Some(&params), true)?;
 
             let decrypted_secrets: Option<std::collections::HashMap<String, String>> = data
                 .get("decryptedSecrets")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
+            if inc_vault
+                && decrypted_secrets
+                    .as_ref()
+                    .is_some_and(|secrets| !secrets.is_empty())
+                && !authorize_import(app, peer_device_id, &vault_id)
+            {
+                return Err(VAULT_IMPORT_DENIED.to_string());
+            }
             let backup: crate::data::backup::BackupPayload = serde_json::from_value(data)
                 .map_err(|e| format!("parse reverse-pull response: {e}"))?;
             let result = crate::data::backup::backup_restore_in_memory(
@@ -378,5 +440,65 @@ pub(crate) fn handle_request(
             }
         }
         _ => Err(format!("Unknown method: {}", method)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::{PeerBridgePermissions, PeerRoute};
+    use proptest::prelude::*;
+
+    fn peer_with(endpoint: Option<&str>, routes: Vec<PeerRoute>) -> SyncTrustedPeer {
+        SyncTrustedPeer {
+            peer_device_id: "peer-1".into(),
+            peer_device_name: Some("Phone".into()),
+            verified_at: 1,
+            last_seen_at: 1,
+            source: "manual".into(),
+            peer_endpoint: endpoint.map(String::from),
+            routes,
+            sync_secret: None,
+            pairing_version: 2,
+            bridge_permissions: PeerBridgePermissions::default(),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn c6_notify_pull_rejects_unregistered_ssrf_endpoints(
+            a in 1u8..255,
+            b in 0u8..255,
+            c in 0u8..255,
+            d in 1u8..255,
+            port in 1024u16..65000,
+        ) {
+            prop_assume!(!(a == 192 && b == 168 && c == 1 && d == 50 && port == 9123));
+            prop_assume!(!(a == 100 && b == 64 && c == 0 && d == 5 && port == 9123));
+            let peer = peer_with(
+                Some("192.168.1.50:9123"),
+                vec![PeerRoute {
+                    kind: "tailnet".into(),
+                    host: "100.64.0.5".into(),
+                    port: 9123,
+                    label: None,
+                    last_ok_at: None,
+                }],
+            );
+            let attacker = format!("{a}.{b}.{c}.{d}:{port}");
+            prop_assert!(validate_peer_pull_endpoint(&peer, &attacker).is_err());
+            prop_assert!(validate_peer_pull_endpoint(&peer, "169.254.169.254:80").is_err());
+            prop_assert!(validate_peer_pull_endpoint(&peer, "127.0.0.1:6379").is_err());
+
+            // Registered endpoints succeed
+            prop_assert_eq!(
+                validate_peer_pull_endpoint(&peer, "192.168.1.50:9123").unwrap(),
+                "192.168.1.50:9123"
+            );
+            prop_assert_eq!(
+                validate_peer_pull_endpoint(&peer, "100.64.0.5:9123").unwrap(),
+                "100.64.0.5:9123"
+            );
+        }
     }
 }
