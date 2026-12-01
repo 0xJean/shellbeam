@@ -22,6 +22,7 @@ import { useProbeInstallReadiness } from '@/hooks/use-probe-install-readiness'
 import { ProbeInstallDialog } from './probe-install-dialog'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { Eraser, PanelRightClose, PanelRightOpen, ExternalLink, Globe, Palette, Sparkles, X } from 'lucide-react'
@@ -244,12 +245,20 @@ export function SessionTerminalView({
   }, [])
 
   const detectLinks = useCallback((text: string) => {
+    // Fast path: every http(s):// URL and host:port match contains ':'.
+    // Avoids regex scanning and wasted React state updates on 99%+ of terminal output chunks.
+    if (!text.includes(':')) return
     const httpMatches = text.match(/https?:\/\/[^\s)\]}>"']+/g) ?? []
     const bareMatches = Array.from(
       text.matchAll(/\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|(?:\d{1,3}\.){3}\d{1,3}|[a-zA-Z0-9.-]+):\d{2,5}(?:\/[^\s)\]}>"']*)?/g),
       (match) => normalizeBrowserUrl(match[0]),
     ).filter(Boolean)
-    setDetectedLinks((prev) => Array.from(new Set([...prev, ...httpMatches, ...bareMatches])).slice(-5))
+    if (httpMatches.length === 0 && bareMatches.length === 0) return
+    setDetectedLinks((prev) => {
+      const next = Array.from(new Set([...prev, ...httpMatches, ...bareMatches])).slice(-5)
+      if (next.length === prev.length && next.every((item, idx) => item === prev[idx])) return prev
+      return next
+    })
   }, [])
 
   const handleExecuteCommand = useCallback((cmd: string) => {
@@ -361,6 +370,21 @@ export function SessionTerminalView({
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(containerRef.current)
+    // Activate GPU-accelerated WebGL terminal renderer when available, falling back gracefully on context loss or headless/test envs.
+    let webglAddon: WebglAddon | null = null
+    if (typeof WebGL2RenderingContext !== 'undefined') {
+      try {
+        const addon = new WebglAddon()
+        addon.onContextLoss(() => {
+          addon.dispose()
+          if (webglAddon === addon) webglAddon = null
+        })
+        term.loadAddon(addon)
+        webglAddon = addon
+      } catch {
+        webglAddon = null
+      }
+    }
     const onResize = term.onResize(({ cols, rows }) => {
       if (!sessionId.startsWith('pending-')) {
         void resizeInteractiveTerminal(sessionId, cols, rows).catch(() => {})
@@ -486,6 +510,8 @@ export function SessionTerminalView({
       onBinary.dispose()
       onResize.dispose()
       resizeObs.disconnect()
+      webglAddon?.dispose()
+      webglAddon = null
       if (fitTimer) clearTimeout(fitTimer)
       if (uiSyncFrameRef.current !== null) {
         window.cancelAnimationFrame(uiSyncFrameRef.current)

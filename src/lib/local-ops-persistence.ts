@@ -21,7 +21,7 @@ export function localOpsPersistenceError(vaultId: string | undefined, hostId: st
   return [...adapters.keys()].map((kind) => errors.get(key(vaultId || '', hostId, kind))).find(Boolean) ?? null
 }
 export function isLocalOpsHydrated(vaultId: string, hostId: string) { return !hasNativeLocalOps() || hydrated.has(scope(vaultId, hostId)) }
-export function applyLocalOpsDocument(row: LocalOpsDocument) {
+export function applyLocalOpsDocument(row: LocalOpsDocument, silent = false) {
   const id = key(row.vaultId, row.hostId, row.kind)
   if (row.revision < (appliedRevisions.get(id) ?? 0)) return
   if (row.revision !== appliedRevisions.get(id)) {
@@ -33,7 +33,7 @@ export function applyLocalOpsDocument(row: LocalOpsDocument) {
   }
   revisions.set(id, Math.max(revisions.get(id) ?? 0, row.revision))
   errors.delete(id)
-  emit()
+  if (!silent) emit()
 }
 /** Serialize an authoritative native document mutation (such as `local_ops_alert_action`)
  * on the same per-document queue as `queueLocalOpsDocument`, preventing in-process
@@ -125,7 +125,7 @@ export function hydrateLocalOpsHost(vaultId: string | undefined, hostId: string,
     const available = new Set<LocalOpsDocumentKind>()
     for (const row of rows) {
       if (row.vaultId !== vault || row.hostId !== hostId || !adapters.has(row.kind)) continue
-      available.add(row.kind); applyLocalOpsDocument(row)
+      available.add(row.kind); applyLocalOpsDocument(row, true)
     }
     for (const [kind, adapter] of adapters) {
       if (available.has(kind)) continue
@@ -142,5 +142,47 @@ export function hydrateLocalOpsHost(vaultId: string | undefined, hostId: string,
   hydrations.set(id, work)
   void work.catch(() => undefined).finally(() => { if (hydrations.get(id) === work) hydrations.delete(id) })
   return work
+}
+/** Bulk-hydrate multiple hosts in a single vault with one `local_ops_list` IPC and one coalesced DOM event. */
+export async function hydrateLocalOpsHosts(vaultId: string | undefined, hostIds: string[], refresh = false): Promise<void> {
+  if (!hasNativeLocalOps() || hostIds.length === 0) return
+  const vault = vaultId?.trim() || ''
+  if (!vault) throw new Error('LOCAL_OPS_VAULT_REQUIRED')
+  const uniqueIds = Array.from(new Set(hostIds)).filter((hostId) => refresh || !hydrated.has(scope(vault, hostId)))
+  if (uniqueIds.length === 0) return
+  if (uniqueIds.length === 1) {
+    await hydrateLocalOpsHost(vault, uniqueIds[0], refresh)
+    return
+  }
+  await Promise.all(
+    uniqueIds.flatMap((hostId) => [...adapters.keys()].map((kind) => queues.get(key(vault, hostId, kind)))),
+  )
+  const allowed = new Set(uniqueIds)
+  const rows = await invoke<LocalOpsDocument[]>('local_ops_list', { query: { vaultId: vault, hostIds: uniqueIds } })
+  const availableByHost = new Map<string, Set<LocalOpsDocumentKind>>()
+  for (const row of rows) {
+    if (row.vaultId !== vault || !allowed.has(row.hostId) || !adapters.has(row.kind)) continue
+    let set = availableByHost.get(row.hostId)
+    if (!set) {
+      set = new Set()
+      availableByHost.set(row.hostId, set)
+    }
+    set.add(row.kind)
+    applyLocalOpsDocument(row, true)
+  }
+  for (const hostId of uniqueIds) {
+    const available = availableByHost.get(hostId)
+    for (const [kind, adapter] of adapters) {
+      if (available?.has(kind)) continue
+      const k = key(vault, hostId, kind)
+      if (revisions.has(k) || queues.has(k)) continue
+      revisions.set(k, 0)
+      appliedRevisions.set(k, 0)
+      const cached = adapter.readCache(vault, hostId)
+      if (cached !== null) await queueLocalOpsDocument(vault, hostId, kind, cached)
+    }
+    hydrated.add(scope(vault, hostId))
+  }
+  emit()
 }
 export function resetLocalOpsPersistenceMemory() { revisions.clear(); appliedRevisions.clear(); authorityVersions.clear(); hydrated.clear(); queues.clear(); errors.clear(); hydrations.clear() }

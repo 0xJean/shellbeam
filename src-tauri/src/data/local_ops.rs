@@ -29,7 +29,10 @@ pub struct LocalOpsDocument {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalOpsQuery {
     pub vault_id: String,
-    pub host_id: String,
+    #[serde(default)]
+    pub host_id: Option<String>,
+    #[serde(default)]
+    pub host_ids: Option<Vec<String>>,
     pub kind: Option<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
@@ -396,27 +399,93 @@ fn upsert(db: &mut Connection, request: &LocalOpsUpsert) -> Result<LocalOpsDocum
         updated_at,
     })
 }
+fn read_for_hosts(
+    db: &Connection,
+    vault: &str,
+    host_ids: &std::collections::HashSet<String>,
+    kind_filter: Option<&str>,
+) -> Result<Vec<LocalOpsDocument>, String> {
+    if let Some(kind) = kind_filter {
+        if !KINDS.contains(&kind) {
+            return Err("LOCAL_OPS_INVALID_KIND".into());
+        }
+    }
+    if host_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = db
+        .prepare("SELECT host_id,kind,payload_json,revision,updated_at FROM local_ops_documents WHERE vault_id=?1 AND (?2 IS NULL OR kind=?2)")
+        .map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE")?;
+    let rows = stmt
+        .query_map(params![vault, kind_filter], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE")?;
+    let mut result = Vec::new();
+    for entry in rows {
+        let (host_id, kind, raw, revision, updated_at) =
+            entry.map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE")?;
+        if !host_ids.contains(&host_id) || !KINDS.contains(&kind.as_str()) {
+            continue;
+        }
+        result.push(LocalOpsDocument {
+            vault_id: vault.into(),
+            host_id,
+            kind,
+            payload: serde_json::from_str(&raw).map_err(|_| "LOCAL_OPS_INVALID_DOCUMENT")?,
+            revision,
+            updated_at,
+        });
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn local_ops_list(
     app: tauri::AppHandle,
     query: LocalOpsQuery,
 ) -> Result<Vec<LocalOpsDocument>, String> {
-    scope(&app, &query.vault_id, &query.host_id)?;
+    if let Some(host_ids) = query.host_ids.as_ref() {
+        identity(&query.vault_id)?;
+        let mut requested = std::collections::HashSet::with_capacity(host_ids.len());
+        for host_id in host_ids {
+            identity(host_id)?;
+            requested.insert(host_id.clone());
+        }
+        if requested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let vault_hosts: std::collections::HashSet<String> =
+            hosts::load_hosts(&app, Some(&query.vault_id))
+                .map_err(|_| "LOCAL_OPS_DATABASE_UNAVAILABLE")?
+                .into_iter()
+                .map(|host| host.id)
+                .collect();
+        if !requested.iter().all(|id| vault_hosts.contains(id)) {
+            return Err("LOCAL_OPS_HOST_NOT_IN_VAULT".into());
+        }
+        let db = open(&app)?;
+        return read_for_hosts(&db, &query.vault_id, &requested, query.kind.as_deref());
+    }
+    let host_id = query.host_id.as_deref().ok_or("LOCAL_OPS_INVALID_SCOPE")?;
+    scope(&app, &query.vault_id, host_id)?;
     let db = open(&app)?;
-    let kinds = query
-        .kind
-        .as_deref()
-        .map_or_else(|| KINDS.to_vec(), |kind| vec![kind]);
-    let mut result = Vec::new();
-    for kind in kinds {
+    if let Some(kind) = query.kind.as_deref() {
         if !KINDS.contains(&kind) {
             return Err("LOCAL_OPS_INVALID_KIND".into());
         }
-        if let Some(row) = read(&db, &query.vault_id, &query.host_id, kind)? {
-            result.push(row);
-        }
+        return Ok(read(&db, &query.vault_id, host_id, kind)?
+            .into_iter()
+            .collect());
     }
-    Ok(result)
+    let requested = std::collections::HashSet::from([host_id.to_string()]);
+    read_for_hosts(&db, &query.vault_id, &requested, None)
 }
 #[tauri::command]
 pub fn local_ops_upsert(

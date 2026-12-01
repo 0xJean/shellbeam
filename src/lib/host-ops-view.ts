@@ -1,6 +1,6 @@
 import { groupKomariAlertIncidents, isHistoricalKomariAlert } from './komari-alert-incidents'
 import { observationVaultIds, scopeObservationHosts } from './host-observation-scope'
-import { hydrateLocalOpsHost } from './local-ops-persistence'
+import { hydrateLocalOpsHosts } from './local-ops-persistence'
 import type { HostProfile } from './hosts'
 import { getHostIdentity } from './host-identity'
 import {
@@ -553,14 +553,46 @@ export function buildHostOpsViews({
     komariByHostId.set(snapshot.host.hostId, preferredHostProbe(komariByHostId.get(snapshot.host.hostId), snapshot))
   }
   const probeByHostId = new Map<string, ProbeSnapshot>()
-  for (const snapshot of allProbeSnapshots) probeByHostId.set(snapshot.host.hostId, preferredHostProbe(probeByHostId.get(snapshot.host.hostId), snapshot))
+  const sshProbesByHostId = new Map<string, ProbeSnapshot[]>()
+  const latestSshProbeByHostId = new Map<string, ProbeSnapshot>()
+  for (const snapshot of allProbeSnapshots) {
+    const hid = snapshot.host.hostId
+    probeByHostId.set(hid, preferredHostProbe(probeByHostId.get(hid), snapshot))
+    if (snapshot.provider.kind === 'ssh-agentless') {
+      let list = sshProbesByHostId.get(hid)
+      if (!list) {
+        list = []
+        sshProbesByHostId.set(hid, list)
+      }
+      list.push(snapshot)
+      if (snapshot.metrics || (!snapshot.inventory && (!snapshot.telemetry || snapshot.telemetry.sections.includes('metrics')))) {
+        const prev = latestSshProbeByHostId.get(hid)
+        if (!prev || snapshot.receivedAt > prev.receivedAt) latestSshProbeByHostId.set(hid, snapshot)
+      }
+    }
+  }
   const agentByHostId = new Map(shellbeamAgents.map((record) => [record.hostId, record]))
+  const hostById = new Map(hosts.map((h) => [h.id, h]))
+  const refreshedKeySet = new Set(refreshedProbeSnapshots.map(snapshotKey))
+  const auditsByHostId = new Map<string, OperationAuditEntry[]>()
+  const auditsByAddress = new Map<string, OperationAuditEntry[]>()
+  for (const audit of audits) {
+    if (audit.hostId) {
+      let list = auditsByHostId.get(audit.hostId)
+      if (!list) { list = []; auditsByHostId.set(audit.hostId, list) }
+      list.push(audit)
+    } else if (audit.hostAddress) {
+      let list = auditsByAddress.get(audit.hostAddress)
+      if (!list) { list = []; auditsByAddress.set(audit.hostAddress, list) }
+      list.push(audit)
+    }
+  }
 
   return hosts.reduce<Record<string, HostOpsView>>((result, host) => {
     const hostKey = getServerMonitorHostKey(host)
     const storedSshMonitor = monitorByKey.get(hostKey)
-    const latestSshProbe = allProbeSnapshots.filter((snapshot) => snapshot.host.hostId === host.id && snapshot.provider.kind === 'ssh-agentless'
-      && (snapshot.metrics || (!snapshot.inventory && (!snapshot.telemetry || snapshot.telemetry.sections.includes('metrics'))))).sort((left, right) => right.receivedAt - left.receivedAt)[0]
+    const hostSshProbes = sshProbesByHostId.get(host.id) ?? []
+    const latestSshProbe = latestSshProbeByHostId.get(host.id)
     const sshMonitor = storedSshMonitor && latestSshProbe && latestSshProbe.receivedAt > storedSshMonitor.updatedAt
       ? { ...storedSshMonitor, status: latestSshProbe.telemetry?.status === 'failed' ? 'offline' as const : latestSshProbe.telemetry?.status === 'recovered' ? 'stale' as const : latestSshProbe.health === 'unknown' ? 'checking' as const : latestSshProbe.health,
         snapshot: latestSshProbe.health === 'unsupported' ? null : latestSshProbe.metrics?.data ?? storedSshMonitor.snapshot, error: latestSshProbe.errors[0]?.message, probeTelemetry: latestSshProbe.telemetry, updatedAt: latestSshProbe.receivedAt }
@@ -585,7 +617,7 @@ export function buildHostOpsViews({
     const inventory = inventoryEntry?.inventory ?? probeInventory
     const inventoryUpdatedAt = inventoryEntry?.updatedAt ?? selectedProbeSnapshot?.inventory?.freshness.receivedAt ?? null
     const state = inventoryStates[hostKey]
-    const jumpProfile = host.jumpHostId ? hosts.find((candidate) => candidate.id === host.jumpHostId) : undefined
+    const jumpProfile = host.jumpHostId ? hostById.get(host.jumpHostId) : undefined
     const jump = getHostIdentity(host, hosts).jump
     const route: HostOpsRoute = {
       transport: operationTransport(host),
@@ -594,9 +626,9 @@ export function buildHostOpsViews({
       ...(jump?.port ? { jumpPort: jump.port } : {}),
       ...(jump?.username ? { jumpUser: jump.username } : {}),
     }
-    const allHostAudits = audits
-      .filter((audit) => audit.hostId === host.id || (!audit.hostId && audit.hostAddress === host.address))
-      .sort(compareAudits)
+    const idAudits = auditsByHostId.get(host.id)
+    const addrAudits = auditsByAddress.get(host.address)
+    const allHostAudits = (idAudits && addrAudits ? [...idAudits, ...addrAudits] : idAudits ? [...idAudits] : addrAudits ? [...addrAudits] : []).sort(compareAudits)
     const hostAudits = allHostAudits.slice(0, 10)
     const selectedProvider: HostOpsProvider = monitor === komariMonitor && komariMonitor
       ? 'komari'
@@ -605,7 +637,10 @@ export function buildHostOpsViews({
           : !inventoryEntry && probeInventory && selectedProbeSnapshot ? selectedProbeSnapshot.provider.kind
           : providerFor(sshMonitor, inventory, state, allHostAudits, shellbeamAgent, probeSnapshot)
     let freshnessValue = freshness(monitor, inventory, inventoryUpdatedAt, state, now, staleAfterMs)
-    const selectedObservation = monitor === komariMonitor && komariMonitor ? komariSnapshot?.metrics : monitor === genericMonitor && genericMonitor ? probeSnapshot?.metrics : allProbeSnapshots.find((snapshot) => snapshot.host.hostId === host.id && snapshot.provider.kind === 'ssh-agentless' && snapshot.metrics?.freshness.sampledAt === monitor?.snapshot?.sampledAt)?.metrics
+    const matchedSshProbe = monitor?.snapshot?.sampledAt !== undefined
+      ? hostSshProbes.find((snapshot) => snapshot.metrics?.freshness.sampledAt === monitor?.snapshot?.sampledAt)
+      : undefined
+    const selectedObservation = monitor === komariMonitor && komariMonitor ? komariSnapshot?.metrics : monitor === genericMonitor && genericMonitor ? probeSnapshot?.metrics : matchedSshProbe?.metrics
     if (selectedObservation && monitor?.snapshot?.sampledAt === selectedObservation.freshness.sampledAt) {
       const stamp = selectedObservation.freshness
       const validSample = Number.isFinite(stamp.sampledAt) && stamp.sampledAt > 0 && stamp.sampledAt <= now
@@ -613,7 +648,7 @@ export function buildHostOpsViews({
     }
     const metricProbe = monitor === komariMonitor && komariMonitor ? komariSnapshot
       : monitor === genericMonitor && genericMonitor ? probeSnapshot
-        : monitor === sshMonitor && sshMonitor ? allProbeSnapshots.find((snapshot) => snapshot.host.hostId === host.id && snapshot.provider.kind === 'ssh-agentless' && snapshot.metrics?.freshness.sampledAt === sshMonitor.snapshot?.sampledAt)
+        : monitor === sshMonitor && sshMonitor ? hostSshProbes.find((snapshot) => snapshot.metrics?.freshness.sampledAt === sshMonitor.snapshot?.sampledAt)
           : selectedProbeSnapshot
     const monitorError = monitor?.error?.trim()
     const stateError = monitor && monitor !== sshMonitor ? undefined : state?.error?.trim()
@@ -624,16 +659,17 @@ export function buildHostOpsViews({
     const severityRanks = ['info', 'warning', 'critical']
     const highestAlertSeverity = [...openLocal, ...openKomari].map((alert) => alert.severity).sort((a, b) => severityRanks.indexOf(b) - severityRanks.indexOf(a))[0] ?? null
     const komariOpenCount = alertState?.summary.open ?? 0
+    const computedHealthState = healthState(monitor, monitor && monitor !== sshMonitor ? undefined : state, freshnessValue, metricProbe)
     const view: HostOpsView = {
       host,
       hostKey,
       route,
       health: {
-        state: healthState(monitor, monitor && monitor !== sshMonitor ? undefined : state, freshnessValue, metricProbe),
+        state: computedHealthState,
         provider: selectedProvider === 'unknown' ? providerFor(monitor, inventory, state, allHostAudits, shellbeamAgent, selectedProbeSnapshot) : selectedProvider,
         probe: probeStatus(
           metricProbe,
-          refreshedProbeSnapshots.some((snapshot) => snapshotKey(snapshot) === (metricProbe ? snapshotKey(metricProbe) : '')),
+          metricProbe ? refreshedKeySet.has(snapshotKey(metricProbe)) : false,
           // Only attach scheduler telemetry to a matching SSH provider. A
           // Komari snapshot must never inherit a local SSH collection result.
           monitor === sshMonitor ? sshMonitor : undefined,
@@ -668,7 +704,7 @@ export function buildHostOpsViews({
       localAlertOpen: openLocal.length,
       alertOpenCount: komariOpenCount + openLocal.length,
       highestAlertSeverity,
-      capabilities: healthState(monitor, monitor && monitor !== sshMonitor ? undefined : state, freshnessValue, metricProbe) === 'unsupported' ? ['files'] : observedCapabilities(inventory, selectedProbeSnapshot, Boolean(sshMonitor || inventoryEntry || state?.status === 'ready'), sshMonitor?.status !== 'unsupported' && Boolean(sshMonitor?.snapshot || inventoryEntry || state?.status === 'ready')),
+      capabilities: computedHealthState === 'unsupported' ? ['files'] : observedCapabilities(inventory, selectedProbeSnapshot, Boolean(sshMonitor || inventoryEntry || state?.status === 'ready'), sshMonitor?.status !== 'unsupported' && Boolean(sshMonitor?.snapshot || inventoryEntry || state?.status === 'ready')),
     }
     result[host.id] = view
     return result
@@ -682,7 +718,18 @@ export async function loadHostOpsViews(
 ) {
   if (hosts.length === 0) return {}
   hosts = scopeObservationHosts(hosts, options.vaultId)
-  await Promise.allSettled(hosts.map((host) => hydrateLocalOpsHost(options.vaultId ?? host.vaultId, host.id, true)))
+  const hostsByVault = new Map<string, string[]>()
+  for (const host of hosts) {
+    const vid = options.vaultId ?? host.vaultId
+    if (!vid) continue
+    let list = hostsByVault.get(vid)
+    if (!list) { list = []; hostsByVault.set(vid, list) }
+    list.push(host.id)
+  }
+  await Promise.allSettled(
+    Array.from(hostsByVault.entries(), ([vid, ids]) => hydrateLocalOpsHosts(vid, ids, true)),
+  )
+  const hostIdSet = new Set(hosts.map((host) => `${host.vaultId ?? ''}\0${host.id}`))
   const [monitorLatest, inventoryCache, inventoryStates, audits, persistedAgents, persistedProbeRows, komariSources] = await Promise.all([
     listServerMonitorLatest(observationVaultIds(hosts)),
     loadWorkspaceInventoryPersistedCache(hosts),
@@ -703,7 +750,7 @@ export async function loadHostOpsViews(
     audits,
     komariSnapshots: options.komariSnapshots,
     probeSnapshots: persistedProbeRows.filter((row) => row.vaultId === options.vaultId
-      && hosts.some((host) => host.id === row.hostId && host.vaultId === row.vaultId)
+      && hostIdSet.has(`${row.vaultId}\0${row.hostId}`)
       && row.snapshot.host.hostId === row.hostId && row.snapshot.provider.id === row.providerId && row.snapshot.provider.kind === row.providerKind)
       .map((row) => refreshProbeSnapshotFreshness(row.snapshot, options.now ?? Date.now())),
     komariAlertStates: options.komariAlertStates,

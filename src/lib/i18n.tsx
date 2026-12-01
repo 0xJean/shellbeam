@@ -15,6 +15,7 @@ const LOCALE_KEY = 'shellbeam.locale'
 const dictionaries: Record<Locale, Record<string, string>> = { en, 'zh-CN': zhCN }
 
 function systemLocale(): Locale {
+  if (typeof navigator === 'undefined') return 'en'
   return navigator.language?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
 }
 
