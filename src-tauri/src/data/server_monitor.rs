@@ -84,13 +84,13 @@ pub struct ServerMonitorHistoryQuery {
     pub to: Option<i64>,
 }
 
-fn open_server_monitor_db(app: &tauri::AppHandle) -> Result<Connection, String> {
+fn open_server_monitor_db(
+    app: &tauri::AppHandle,
+) -> Result<super::sqlite_pool::PooledConnection, String> {
     let path = data_file_path(app, SERVER_MONITOR_DB)?;
-    let conn =
-        Connection::open(path).map_err(|err| format!("Open server monitor db failed: {err}"))?;
-
-    conn.execute_batch(
-        r#"
+    super::sqlite_pool::open_pooled(&path, "server_monitor", |conn| {
+        conn.execute_batch(
+            r#"
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS server_monitor_latest (
@@ -118,10 +118,9 @@ fn open_server_monitor_db(app: &tauri::AppHandle) -> Result<Connection, String> 
         CREATE INDEX IF NOT EXISTS idx_server_monitor_history_host_sampled_at
           ON server_monitor_history(host_key, sampled_at DESC);
         "#,
-    )
-    .map_err(|err| format!("Initialize server monitor db failed: {err}"))?;
-
-    Ok(conn)
+        )
+        .map_err(|err| format!("Initialize server monitor db failed: {err}"))
+    })
 }
 
 fn parse_snapshot(raw: Option<String>) -> Result<Option<Value>, String> {

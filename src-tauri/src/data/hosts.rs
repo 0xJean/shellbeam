@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::storage::{data_file_path, now_unix_ms, read_json_or_default};
 use crate::vaults_meta;
 
-const SHELLBEAM_DATA_DB: &str = "workspace_inventory.sqlite3";
+pub(crate) const SHELLBEAM_DATA_DB: &str = "workspace_inventory.sqlite3";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,13 +144,11 @@ fn normalized_vault_id(vault_id: Option<&str>) -> String {
         .to_string()
 }
 
-pub(crate) fn open_hosts_db(app: &tauri::AppHandle) -> Result<Connection, String> {
+pub(crate) fn open_hosts_db(
+    app: &tauri::AppHandle,
+) -> Result<super::sqlite_pool::PooledConnection, String> {
     let path = data_file_path(app, SHELLBEAM_DATA_DB)?;
-    let conn = Connection::open(path).map_err(|err| format!("Open hosts db failed: {err}"))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|_| "HOST_STORE_BUSY")?;
-    initialize_host_schema(&conn)?;
-    Ok(conn)
+    super::sqlite_pool::open_pooled(&path, "hosts", initialize_host_schema)
 }
 
 pub(crate) fn initialize_host_schema(conn: &Connection) -> Result<(), String> {

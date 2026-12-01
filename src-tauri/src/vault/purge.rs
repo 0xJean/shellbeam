@@ -66,6 +66,7 @@ pub fn purge_vault_data(app: &tauri::AppHandle, vault_id: &str) -> Result<PurgeR
     collect_scope(&data_dir, &mut scope).map_err(|err| format!("Collect Vault hosts: {err}"))?;
 
     // Files first: once the legacy hosts file is gone nothing can re-import it.
+    crate::vault::secrets::invalidate_vault_file_cache();
     let mut file_names = match fs::read_dir(&data_dir) {
         Ok(entries) => entries
             .filter_map(Result::ok)

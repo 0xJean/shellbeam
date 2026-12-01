@@ -125,12 +125,13 @@ pub struct WorkspaceToolStatusPayload {
     pub updated_at: i64,
 }
 
-fn open_workspace_inventory_db(app: &tauri::AppHandle) -> Result<Connection, String> {
+fn open_workspace_inventory_db(
+    app: &tauri::AppHandle,
+) -> Result<super::sqlite_pool::PooledConnection, String> {
     let path = data_file_path(app, WORKSPACE_INVENTORY_DB)?;
-    let conn = Connection::open(path)
-        .map_err(|err| format!("Open workspace inventory db failed: {err}"))?;
-    conn.execute_batch(
-        r#"
+    super::sqlite_pool::open_pooled(&path, "workspace_inventory", |conn| {
+        conn.execute_batch(
+            r#"
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS workspace_inventory_snapshots (
@@ -190,9 +191,9 @@ fn open_workspace_inventory_db(app: &tauri::AppHandle) -> Result<Connection, Str
         CREATE INDEX IF NOT EXISTS idx_workspace_tool_statuses_host_updated_at
           ON workspace_tool_statuses(host_key, updated_at DESC);
         "#,
-    )
-    .map_err(|err| format!("Initialize workspace inventory db failed: {err}"))?;
-    Ok(conn)
+        )
+        .map_err(|err| format!("Initialize workspace inventory db failed: {err}"))
+    })
 }
 
 #[tauri::command]

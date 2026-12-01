@@ -28,3 +28,4 @@ pub mod ssh_config;
 pub mod workspace_inventory;
 
 pub(crate) mod host_monitoring;
+pub(crate) mod sqlite_pool;

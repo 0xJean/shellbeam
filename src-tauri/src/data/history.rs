@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::ssh::{CommandRunResult, SshRequest};
 use crate::storage::{
     app_data_dir, legacy_entry_owner, load_vault_host_indexes, now_unix_ms, read_json_or_default,
-    retire_legacy_file, split_by_owner, vault_data_file_name, write_json, VaultHostIndex,
+    retire_legacy_file, split_by_owner, vault_data_file_name, write_json_compact, VaultHostIndex,
     HISTORY_FILE, MAX_HISTORY_ENTRIES,
 };
 
@@ -74,7 +74,7 @@ fn migrate_legacy_in(
         }
         history.sort_by_key(|entry| entry.created_at);
         trim_history(&mut history);
-        write_json(&path, &history)?;
+        write_json_compact(&path, &history)?;
     }
     if legacy_path.exists() {
         retire_legacy_file(&legacy_path)?;
@@ -110,7 +110,7 @@ fn save_history(
     entries: &[CommandHistoryEntry],
 ) -> Result<(), String> {
     let path = history_path(&history_dir(app)?, vault_id);
-    write_json(&path, entries)
+    write_json_compact(&path, entries)
 }
 
 /// One vault's history, for backups.
@@ -309,12 +309,12 @@ mod tests {
     #[test]
     fn legacy_history_moves_to_owning_vaults() {
         let dir = temp_dir("migrate");
-        write_json(
+        write_json_compact(
             &history_path(&dir, Some("work")),
             &vec![entry("w0", Some("h-work"), "10.0.0.2", 5)],
         )
         .unwrap();
-        write_json(
+        write_json_compact(
             &dir.join(HISTORY_FILE),
             &vec![
                 entry("p1", Some("h-home"), "10.0.0.1", 1),

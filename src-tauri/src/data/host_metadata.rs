@@ -101,12 +101,12 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         AND NOT EXISTS(SELECT 1 FROM host_metadata_write_guard WHERE vault_id=OLD.vault_id)
         BEGIN SELECT RAISE(ABORT,'METADATA_CLIENT_UPGRADE_REQUIRED'); END;") .map_err(err)
 }
-fn open(app: &tauri::AppHandle) -> Result<Connection> {
-    let db = super::hosts::open_hosts_db(app)?;
-    db.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(err)?;
-    initialize(&db)?;
-    Ok(db)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection> {
+    let path = crate::storage::data_file_path(app, super::hosts::SHELLBEAM_DATA_DB)?;
+    super::sqlite_pool::open_pooled(&path, "host_metadata", |db| {
+        super::hosts::initialize_host_schema(db)?;
+        initialize(db)
+    })
 }
 fn rows(db: &Connection, vault: &str) -> Result<Vec<MetadataBinding>> {
     let mut stmt = db

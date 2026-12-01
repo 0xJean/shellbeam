@@ -317,14 +317,23 @@ pub(crate) struct Remote<'a> {
     pub(super) endpoint: String,
     pub(super) client: Client,
 }
+fn shared_monitoring_client() -> Result<Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "MONITORING_NETWORK".to_string())
+        })
+        .clone()
+}
+
 impl<'a> Remote<'a> {
     pub(crate) fn new(app: &'a tauri::AppHandle, scope: &'a Scope) -> Result<Self, String> {
         let integration = check(app, scope)?;
-        let client = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| "MONITORING_NETWORK")?;
+        let client = shared_monitoring_client()?;
         Ok(Self {
             app,
             scope,

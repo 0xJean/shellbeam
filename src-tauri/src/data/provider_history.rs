@@ -51,13 +51,10 @@ fn schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS provider_metric_history(vault_id TEXT NOT NULL,provider_kind TEXT NOT NULL,provider_id TEXT NOT NULL,host_id TEXT NOT NULL,node_id TEXT NOT NULL,sampled_at INTEGER NOT NULL,received_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,metrics_json TEXT NOT NULL,confidence TEXT NOT NULL,PRIMARY KEY(vault_id,provider_kind,provider_id,host_id,node_id,sampled_at)); CREATE INDEX IF NOT EXISTS idx_provider_history_host_time ON provider_metric_history(vault_id,host_id,sampled_at);
       CREATE TABLE IF NOT EXISTS provider_history_import_cursors(vault_id TEXT NOT NULL,host_id TEXT NOT NULL,provider_kind TEXT NOT NULL,provider_id TEXT NOT NULL,node_id TEXT NOT NULL,cursor TEXT,revision INTEGER NOT NULL,updated_at INTEGER NOT NULL,exhausted INTEGER NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(vault_id,host_id,provider_kind,provider_id,node_id));").map_err(|_|"history_schema_failed".into())
 }
-fn open(app: &tauri::AppHandle) -> Result<Connection, String> {
-    let conn = Connection::open(data_file_path(app, "workspace_inventory.sqlite3")?)
-        .map_err(|_| "history_open_failed")?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|_| "history_open_failed")?;
-    schema(&conn)?;
-    Ok(conn)
+fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, String> {
+    let path = data_file_path(app, "workspace_inventory.sqlite3")?;
+    super::sqlite_pool::open_pooled(&path, "provider_history", schema)
+        .map_err(|_| "history_open_failed".to_string())
 }
 fn id(value: &str) -> Result<String, String> {
     let value = value.trim();
@@ -316,21 +313,24 @@ pub fn append_provider_metric_history(
     app: tauri::AppHandle,
     payload: MetricHistoryBatch,
 ) -> Result<(), String> {
-    append(&mut open(&app)?, &payload, now_unix_ms())
+    let mut conn = open(&app)?;
+    append(&mut conn, &payload, now_unix_ms())
 }
 #[tauri::command]
 pub fn list_provider_metric_history(
     app: tauri::AppHandle,
     query: MetricHistoryQuery,
 ) -> Result<Vec<MetricHistoryPoint>, String> {
-    list(&open(&app)?, &query, now_unix_ms())
+    let conn = open(&app)?;
+    list(&conn, &query, now_unix_ms())
 }
 #[tauri::command]
 pub fn clear_provider_metric_history(
     app: tauri::AppHandle,
     query: MetricHistoryQuery,
 ) -> Result<(), String> {
-    clear(&mut open(&app)?, &query)
+    let mut conn = open(&app)?;
+    clear(&mut conn, &query)
 }
 
 fn clear(conn: &mut Connection, query: &MetricHistoryQuery) -> Result<(), String> {

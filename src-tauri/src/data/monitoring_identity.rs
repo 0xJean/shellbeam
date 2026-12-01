@@ -29,13 +29,22 @@ pub(super) fn require_shellbeam(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn shared_identity_client() -> Result<Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "MONITORING_IDENTITY_UNAVAILABLE".to_string())
+        })
+        .clone()
+}
+
 pub(super) fn verify_endpoint(endpoint: &str) -> Result<(), String> {
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "MONITORING_IDENTITY_UNAVAILABLE")?;
+    let client = shared_identity_client()?;
     let response = client
         .get(format!("{endpoint}/api/version"))
         .header("Accept", "application/json")
