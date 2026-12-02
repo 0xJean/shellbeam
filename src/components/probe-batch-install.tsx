@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, CircleDashed, CircleMinus, Info, Layers, Loader2, Radar, ShieldAlert, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleDashed, CircleMinus, Info, Loader2, Radar, ShieldAlert, X } from 'lucide-react'
 import { InlineServerConnect } from '@/components/inline-server-connect'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { useHosts } from '@/contexts/hosts-context'
 import { useVault } from '@/contexts/vault-context'
-import { invalidateProbeInstallSources, PROBE_DEPLOYMENT_CHANGED_EVENT } from '@/hooks/use-probe-install-readiness'
+import { notifyProbeDeploymentChanged, useProbePlanRegistry } from '@/hooks/use-probe-plan-lifecycle'
 import { cancelCompatibleAgent, operateCompatibleAgent, prepareCompatibleAgent, readCompatibleAgent } from '@/lib/compatible-agent'
 import { createKomariNodeForHost } from '@/lib/komari-persistence'
 import type { HostProfile } from '@/lib/hosts'
@@ -33,22 +33,6 @@ interface Row { host: HostProfile; readiness?: ProbeInstallReadiness; state: Row
 
 const installable = (state: RowState) => state.kind === 'ready' || state.kind === 'switch'
 
-/** Batch entry shown above the multi-host panel while hosts are selected. */
-export function ProbeBatchInstallBar({ hosts }: { hosts: HostProfile[] }) {
-  const { locale } = useT()
-  const c = probeInstallCopy[locale]
-  const [open, setOpen] = useState(false)
-  if (hosts.length === 0) return null
-  return (
-    <div className="flex items-center gap-3 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2 text-xs">
-      <Radar className="h-4 w-4 shrink-0 text-[var(--workspace-accent-text)]" aria-hidden="true" />
-      <span className="min-w-0 flex-1 text-muted-foreground">{c.entryHint}</span>
-      <Button size="sm" variant="outline" data-testid="probe-batch-entry" onClick={() => setOpen(true)} className="gap-1.5"><Layers className="h-3.5 w-3.5" />{fill(c.batchEntry, { count: hosts.length })}</Button>
-      {open && <ProbeBatchInstallDialog hosts={hosts} open={open} onOpenChange={setOpen} />}
-    </div>
-  )
-}
-
 export function ProbeBatchInstallDialog({ hosts, open, onOpenChange }: { hosts: HostProfile[]; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { locale } = useT()
   const c = probeInstallCopy[locale]
@@ -57,21 +41,14 @@ export function ProbeBatchInstallDialog({ hosts, open, onOpenChange }: { hosts: 
   const [rows, setRows] = useState<Row[]>(() => hosts.map((host) => ({ host, state: { kind: 'checking' } })))
   const [phase, setPhase] = useState<'checking' | 'review' | 'running' | 'finished'>('checking')
   const [recheckEpoch, setRecheckEpoch] = useState(0)
-  const live = useRef(true)
   const stop = useRef(false)
-  const plans = useRef(new Set<string>())
   const installing = useRef(false)
+  // A started batch keeps running after the window closes; only an unused preflight is discarded.
+  const { live, plans } = useProbePlanRegistry(installing)
 
   const update = useCallback((hostId: string, state: RowState) => {
     if (live.current) setRows((current) => current.map((row) => row.host.id === hostId ? { ...row, state } : row))
-  }, [])
-
-  useEffect(() => {
-    live.current = true
-    const ids = plans.current
-    // A started batch keeps running after the window closes; only an unused preflight is discarded.
-    return () => { live.current = false; if (!installing.current) { for (const id of ids) void cancelCompatibleAgent(id).catch(() => {}); ids.clear() } }
-  }, [])
+  }, [live])
 
   // Read-only preflight: readiness for every host, then prepare for hosts already in server mode.
   useEffect(() => {
@@ -165,8 +142,7 @@ export function ProbeBatchInstallDialog({ hosts, open, onOpenChange }: { hosts: 
     installing.current = false
     for (const row of targets) if (stop.current) setRows((list) => list.map((r) => r.host.id === row.host.id && r.state.kind === 'queued' ? { ...r, state: { kind: 'skipped' } } : r))
     for (const [vaultId, hostIds] of Object.entries(touched)) {
-      invalidateProbeInstallSources(vaultId)
-      window.dispatchEvent(new CustomEvent(PROBE_DEPLOYMENT_CHANGED_EVENT, { detail: { vaultId, hostIds } }))
+      notifyProbeDeploymentChanged(vaultId, hostIds)
     }
     if (live.current) setPhase('finished')
   }

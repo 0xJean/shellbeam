@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -18,11 +18,13 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { useHosts } from '@/contexts/hosts-context'
 import { useVault } from '@/contexts/vault-context'
+import { useProbeInstallReadiness } from '@/hooks/use-probe-install-readiness'
 import {
-  invalidateProbeInstallSources,
-  PROBE_DEPLOYMENT_CHANGED_EVENT,
-  useProbeInstallReadiness,
-} from '@/hooks/use-probe-install-readiness'
+  explainCompatibleAgentError,
+  isUnsettledProbeRecord,
+  notifyProbeDeploymentChanged,
+  useProbePlanRegistry,
+} from '@/hooks/use-probe-plan-lifecycle'
 import {
   cancelCompatibleAgent,
   operateCompatibleAgent,
@@ -62,18 +64,7 @@ export function HostProbeManageDialog({ host, open, onOpenChange }: HostProbeMan
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [installOpen, setInstallOpen] = useState(false)
-  const live = useRef(true)
-  const plans = useRef(new Set<string>())
-
-  useEffect(() => {
-    live.current = true
-    const ids = plans.current
-    return () => {
-      live.current = false
-      for (const id of ids) void cancelCompatibleAgent(id).catch(() => {})
-      ids.clear()
-    }
-  }, [])
+  const { live, plans } = useProbePlanRegistry()
 
   const loadRecordAndServers = useCallback(async () => {
     if (!vaultId) return
@@ -84,7 +75,7 @@ export function HostProbeManageDialog({ host, open, onOpenChange }: HostProbeMan
     if (!live.current) return
     setLocalRecord(rec)
     setServers(list.filter((item) => item.vaultId === vaultId))
-  }, [vaultId, host.id])
+  }, [vaultId, host.id, live])
 
   useEffect(() => {
     if (open) {
@@ -100,16 +91,9 @@ export function HostProbeManageDialog({ host, open, onOpenChange }: HostProbeMan
   const linkedServer = servers.find((s) => s.id === integrationId)
   const canSsh = hasSshConnection(host)
   const version = record?.current?.manifest.version ?? null
-  const unsettled = !!record && ['prepared', 'dispatched', 'unknown', 'migrated'].includes(record.status)
+  const unsettled = isUnsettledProbeRecord(record)
 
-  const explainError = (cause: unknown) => {
-    const raw = String(cause).match(/(?:KOMARI_AGENT|MONITORING)_[A-Z_]+/)?.[0] ?? ''
-    if (/NO_UPGRADE/.test(raw)) return c.noUpgrade
-    if (/READBACK/.test(raw)) return c.readback
-    if (/SSH/.test(raw)) return c.connection
-    if (/RELEASE|CATALOG|SIGNATURE|ARTIFACT/.test(raw)) return c.releaseError
-    return raw ? `${c.generic} (${raw})` : (cause instanceof Error ? cause.message : String(cause))
-  }
+  const explainError = (cause: unknown) => explainCompatibleAgentError(cause, c, true).message
 
   const runAction = async (action: 'inspect' | 'upgrade' | 'rollback' | 'uninstall') => {
     if (busyAction || !vaultId || !integrationId) return
@@ -144,9 +128,7 @@ export function HostProbeManageDialog({ host, open, onOpenChange }: HostProbeMan
       const next = await operateCompatibleAgent(planId, action !== 'inspect')
       if (!current()) return
       setLocalRecord(next)
-      invalidateProbeInstallSources(vaultId)
-      window.dispatchEvent(new CustomEvent(PROBE_DEPLOYMENT_CHANGED_EVENT, { detail: { vaultId, hostIds: [host.id] } }))
-      window.dispatchEvent(new Event('shellbeam:host-ops-refresh'))
+      notifyProbeDeploymentChanged(vaultId, [host.id])
 
       if (next.errorCode) {
         setError(explainError(next.errorCode))

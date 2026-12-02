@@ -135,8 +135,6 @@ fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, 
 pub(crate) fn initialize(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS komari_snapshots (
           integration_id TEXT NOT NULL,
           node_id TEXT NOT NULL,
@@ -692,35 +690,17 @@ pub fn list_komari_snapshots(
         .map(normalize_integration_id)
         .transpose()?;
     let conn = open(&app)?;
-    let mut snapshots = Vec::new();
-    if let Some(integration_id) = integration_id {
-        let mut stmt = conn
-            .prepare(
-                "SELECT integration_id, node_id, host_id, snapshot_json, sampled_at, received_at, expires_at, updated_at
-                 FROM komari_snapshots WHERE integration_id = ?1 ORDER BY updated_at DESC",
-            )
-            .map_err(|err| format!("Prepare Komari snapshot query failed: {err}"))?;
-        let rows = stmt
-            .query_map(params![integration_id], read_snapshot)
-            .map_err(|err| format!("Query Komari snapshots failed: {err}"))?;
-        for row in rows {
-            snapshots.push(row.map_err(|err| format!("Read Komari snapshot failed: {err}"))?);
-        }
-    } else {
-        let mut stmt = conn
-            .prepare(
-                "SELECT integration_id, node_id, host_id, snapshot_json, sampled_at, received_at, expires_at, updated_at
-                 FROM komari_snapshots ORDER BY updated_at DESC",
-            )
-            .map_err(|err| format!("Prepare Komari snapshot query failed: {err}"))?;
-        let rows = stmt
-            .query_map([], read_snapshot)
-            .map_err(|err| format!("Query Komari snapshots failed: {err}"))?;
-        for row in rows {
-            snapshots.push(row.map_err(|err| format!("Read Komari snapshot failed: {err}"))?);
-        }
-    }
-    Ok(snapshots)
+    let mut stmt = conn
+        .prepare(
+            "SELECT integration_id, node_id, host_id, snapshot_json, sampled_at, received_at, expires_at, updated_at
+             FROM komari_snapshots WHERE (?1 IS NULL OR integration_id = ?1) ORDER BY updated_at DESC",
+        )
+        .map_err(|err| format!("Prepare Komari snapshot query failed: {err}"))?;
+    let rows = stmt
+        .query_map(params![integration_id], read_snapshot)
+        .map_err(|err| format!("Query Komari snapshots failed: {err}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|err| format!("Read Komari snapshot failed: {err}"))
 }
 
 #[tauri::command]
@@ -747,35 +727,17 @@ pub fn list_komari_mappings(
         .map(normalize_integration_id)
         .transpose()?;
     let conn = open(&app)?;
-    let mut mappings = Vec::new();
-    if let Some(integration_id) = integration_id {
-        let mut stmt = conn
-            .prepare(
-                "SELECT integration_id, host_id, node_id, source, confidence, updated_at
-                 FROM komari_mappings WHERE integration_id = ?1 ORDER BY updated_at DESC",
-            )
-            .map_err(|err| format!("Prepare Komari mapping query failed: {err}"))?;
-        let rows = stmt
-            .query_map(params![integration_id], read_mapping)
-            .map_err(|err| format!("Query Komari mappings failed: {err}"))?;
-        for row in rows {
-            mappings.push(row.map_err(|err| format!("Read Komari mapping failed: {err}"))?);
-        }
-    } else {
-        let mut stmt = conn
-            .prepare(
-                "SELECT integration_id, host_id, node_id, source, confidence, updated_at
-                 FROM komari_mappings ORDER BY updated_at DESC",
-            )
-            .map_err(|err| format!("Prepare Komari mapping query failed: {err}"))?;
-        let rows = stmt
-            .query_map([], read_mapping)
-            .map_err(|err| format!("Query Komari mappings failed: {err}"))?;
-        for row in rows {
-            mappings.push(row.map_err(|err| format!("Read Komari mapping failed: {err}"))?);
-        }
-    }
-    Ok(mappings)
+    let mut stmt = conn
+        .prepare(
+            "SELECT integration_id, host_id, node_id, source, confidence, updated_at
+             FROM komari_mappings WHERE (?1 IS NULL OR integration_id = ?1) ORDER BY updated_at DESC",
+        )
+        .map_err(|err| format!("Prepare Komari mapping query failed: {err}"))?;
+    let rows = stmt
+        .query_map(params![integration_id], read_mapping)
+        .map_err(|err| format!("Query Komari mappings failed: {err}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|err| format!("Read Komari mapping failed: {err}"))
 }
 
 #[tauri::command]

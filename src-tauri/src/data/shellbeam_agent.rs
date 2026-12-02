@@ -121,8 +121,6 @@ fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, 
     super::sqlite_pool::open_pooled(&path, "shellbeam_agent", |conn| {
         conn.execute_batch(
             r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS shellbeam_agents (
           vault_id TEXT NOT NULL,
           host_id TEXT NOT NULL,
@@ -343,7 +341,7 @@ fn redact_summary(value: Option<&str>, field: &str) -> Result<Option<String>, St
     Ok(Some(value))
 }
 
-fn validate_input(input: &ShellbeamAgentInput) -> Result<NormalizedAgent, String> {
+fn validate_input(input: &ShellbeamAgentInput) -> Result<ShellbeamAgentRecord, String> {
     let now = now_unix_ms();
     let vault_id = normalize_id(&input.vault_id, "vault id")?;
     let host_id = normalize_id(&input.host_id, "host id")?;
@@ -370,7 +368,7 @@ fn validate_input(input: &ShellbeamAgentInput) -> Result<NormalizedAgent, String
         normalize_optional_text(input.last_error_code.as_deref(), "error code", 96)?;
     let last_error = redact_summary(input.last_error.as_deref(), "error")?;
     let transport = normalize_transport(input.transport.as_deref())?;
-    Ok(NormalizedAgent {
+    Ok(ShellbeamAgentRecord {
         vault_id,
         host_id,
         agent_id,
@@ -391,29 +389,6 @@ fn validate_input(input: &ShellbeamAgentInput) -> Result<NormalizedAgent, String
         last_error,
         transport,
     })
-}
-
-#[derive(Debug)]
-struct NormalizedAgent {
-    vault_id: String,
-    host_id: String,
-    agent_id: String,
-    provider_kind: String,
-    source: String,
-    status: String,
-    health: String,
-    version: Option<String>,
-    capabilities: Vec<String>,
-    install_path: Option<String>,
-    service_name: Option<String>,
-    heartbeat_ttl_ms: i64,
-    last_heartbeat_at: Option<i64>,
-    last_checked_at: i64,
-    installed_at: Option<i64>,
-    updated_at: i64,
-    last_error_code: Option<String>,
-    last_error: Option<String>,
-    transport: String,
 }
 
 fn read_record(row: &Row<'_>) -> rusqlite::Result<ShellbeamAgentRecord> {

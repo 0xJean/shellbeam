@@ -7,11 +7,8 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { useApp } from '@/contexts/app-context'
 import { useHosts } from '@/contexts/hosts-context'
 import { useVault } from '@/contexts/vault-context'
-import {
-  invalidateProbeInstallSources,
-  PROBE_DEPLOYMENT_CHANGED_EVENT,
-  useProbeInstallReadiness,
-} from '@/hooks/use-probe-install-readiness'
+import { useProbeInstallReadiness } from '@/hooks/use-probe-install-readiness'
+import { notifyProbeDeploymentChanged } from '@/hooks/use-probe-plan-lifecycle'
 import {
   cancelCompatibleAgent,
   enableProbeLinger,
@@ -130,9 +127,7 @@ export function ProbeInstallDialog({
       } finally {
         plan.current = null
         void cancelCompatibleAgent(planId).catch(() => {})
-        invalidateProbeInstallSources(vaultId)
-        window.dispatchEvent(new CustomEvent(PROBE_DEPLOYMENT_CHANGED_EVENT, { detail: { vaultId, hostIds: [host.id] } }))
-        window.dispatchEvent(new Event('shellbeam:host-ops-refresh'))
+        notifyProbeDeploymentChanged(vaultId, [host.id])
       }
     } catch (cause) {
       if (current()) setCheck({ state: 'failed', failure: probePreflightFailure(cause) })

@@ -5,7 +5,6 @@ import {
   createAgentlessSshProbeProvider,
   refreshProbeFreshness,
   validateProbeSnapshotSources,
-  type ProbeCapability,
   type ProbeProvider,
   type ProbeObservation,
   type ProbeRequest,
@@ -641,8 +640,4 @@ defaultRegistry.register(createAgentlessSshProbeProvider())
 
 export function getProbeProviderRegistry() {
   return defaultRegistry
-}
-
-export function providerSupports(provider: ProbeProvider, capability: ProbeCapability) {
-  return provider.ref.capabilities.includes(capability)
 }

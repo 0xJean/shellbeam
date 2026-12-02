@@ -60,8 +60,6 @@ fn open(app: &tauri::AppHandle) -> Result<super::sqlite_pool::PooledConnection, 
 pub(crate) fn initialize(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS probe_snapshots (
           vault_id TEXT NOT NULL,
           provider_kind TEXT NOT NULL,
