@@ -4,9 +4,9 @@ import type { SidebarNavId } from '@/components/pc-nav-sidebar'
 import { useT } from '@/lib/i18n'
 import { usePortForwardTraffic } from '@/hooks/use-port-forward-traffic'
 import { formatBytes } from '@/lib/metric-series'
-import { portForwardCopy } from '@/lib/locales/port-forward-v3'
+import { portForwardCopy } from '@/lib/locales/workspace-extras'
 import { fill as fillTemplate } from '@/lib/locales/probe-install'
-import { mobileToolsCopy } from '@/lib/locales/mobile-tools'
+import { mobileToolsCopy } from '@/lib/locales/app-extras'
 import { listPortForwardRules, portForwardTunnelStatus, type PortForwardRule } from '@/lib/port-forward'
 
 const fill = (template: string, count: number) => template.replace('{count}', String(count))

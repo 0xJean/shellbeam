@@ -69,16 +69,6 @@ export interface CommandRunView {
   result: CommandRunResult
 }
 
-export function mapErrorType(error: unknown): CommandErrorType {
-  const message = String(error).toLowerCase()
-  if (message.includes('auth')) return 'auth'
-  if (message.includes('tcp connect') || message.includes('handshake') || message.includes('timeout')) return 'network'
-  if (message.includes('execute command')) return 'command'
-  if (message.includes('required')) return 'validation'
-  if (message.includes('internal')) return 'internal'
-  return 'unknown'
-}
-
 export function buildCommandOutput(result: CommandRunResult): string {
   const sections: string[] = []
   if (result.stdout) sections.push(result.stdout)

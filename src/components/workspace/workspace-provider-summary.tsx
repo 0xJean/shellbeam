@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 import { healthDotClass } from '@/lib/workspace-overview-display'
 import { workspaceProviderCopy } from '@/lib/locales/workspace-provider'
 import { monitoringSourcesCopy } from '@/lib/locales/monitoring-sources'
-import { workspaceOverviewCopy } from '@/lib/locales/workspace-overview'
+import { workspaceOverviewCopy } from '@/lib/locales/workspace-extras'
 import type { WorkspaceProviderSource, WorkspaceProviderState } from '@/lib/workspace-provider-state'
 
 function sourceKey(source: WorkspaceProviderSource) {

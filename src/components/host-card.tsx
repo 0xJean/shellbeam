@@ -12,12 +12,10 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import type { HostNetworkDisplay } from '@/hooks/use-host-network-metadata'
 import type { HostProfile } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
-import { monitoringModeCopy } from '@/lib/locales/monitoring-mode'
+import { monitoringModeCopy } from '@/lib/locales/monitoring-extras'
 import { monitoringSourcesCopy } from '@/lib/locales/monitoring-sources'
-import { hostPresentationCopy } from '@/lib/locales/host-presentation'
-import { hostMoveCopy } from '@/lib/locales/host-move'
+import { hostPresentationCopy, hostMoveCopy, hostsOverviewCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
-import { hostsOverviewCopy } from '@/lib/locales/hosts-overview'
 import { getResourceUsageTextClassName, getResourceUsageTone } from '@/lib/resource-usage'
 import { cn } from '@/lib/utils'
 import type { WorkspaceInventoryResource } from '@/lib/workspace-inventory'
@@ -193,7 +191,7 @@ function HostOpsQuickActions({ host, onOpenWorkspace, onRefresh }: { host: HostP
   </>
 }
 
-interface HostGridCardProps {
+interface HostCardBaseProps {
   monitoring?: boolean
   batchSelection?: { selected: boolean; disabled: boolean; onChange: () => void }
   host: HostProfile
@@ -215,6 +213,8 @@ interface HostGridCardProps {
   onSelect: (id: string) => void
   resolveAuthSecret?: (host: HostProfile) => Promise<string>
 }
+
+type HostGridCardProps = HostCardBaseProps
 
 function HostBillingBadge({ host }: { host: HostProfile }) {
   const { locale } = useT()
@@ -509,29 +509,9 @@ export function HostGridCard({ host, isSelected, status, resource, metrics, oper
   )
 }
 
-interface HostListItemProps {
-  monitoring?: boolean
+interface HostListItemProps extends HostCardBaseProps {
   resources?: boolean
-  batchSelection?: { selected: boolean; disabled: boolean; onChange: () => void }
   index: number
-  host: HostProfile
-  isSelected: boolean
-  status?: HostHealthStatus
-  resource?: WorkspaceInventoryResource
-  metrics?: ServerMonitorSnapshot
-  operations?: HostOperationalSummary
-  network?: HostNetworkDisplay
-  agentDeploymentCount?: number
-  agentDeploymentStatus?: string
-  onSelect: (id: string) => void
-  onConnect: (id: string) => void
-  onOpenWorkspace?: (id: string, app: WorkspaceAppId) => void
-  onRefresh?: (id: string) => void
-  onEdit: (id: string) => void
-  onDelete: (id: string) => void
-  /** Present only when another Vault exists to move the host into. */
-  onMoveToVault?: (id: string) => void
-  resolveAuthSecret?: (host: HostProfile) => Promise<string>
 }
 
 function HostStatusPill({ status, sc, t }: { status?: HostHealthStatus; sc: ReturnType<typeof statusConfig>; t: TFn }) {

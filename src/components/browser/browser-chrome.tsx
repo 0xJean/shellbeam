@@ -24,7 +24,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useT } from '@/lib/i18n'
-import { browserV3Copy } from '@/lib/locales/browser-v3'
+import { browserV3Copy } from '@/lib/locales/workspace-extras'
 import { cn } from '@/lib/utils'
 import type { BrowserRouteMode, SessionBrowserState } from '@/contexts/session-browser-state'
 import type { BrowserTabRouteIndicator, LocalizedBrowserRouteIndicator } from './browser-view-state'

@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { companionCopy } from '@/lib/locales/companion'
-import { syncBackupCopy } from '@/lib/locales/sync-backup-v3'
+import { syncBackupCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { isMobileDevice } from '@/lib/mobile-back'

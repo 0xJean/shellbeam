@@ -76,6 +76,3 @@ export function savePersistedMainWindowState(
   localStorage.setItem(storageKey, JSON.stringify(sanitized))
   return true
 }
-
-// Legacy export retained for callers/tests that only need the default key constant.
-export const MAIN_WINDOW_STATE_KEY = getMainWindowStateStorageKey()

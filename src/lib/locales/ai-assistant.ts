@@ -329,6 +329,4 @@ export const aiAssistantCopy = {
   },
 } as const
 
-export function fillCopy(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match))
-}
+export { fill as fillCopy } from './probe-install'

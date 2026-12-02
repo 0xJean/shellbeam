@@ -15,7 +15,7 @@ import { Input } from './ui/input'
 import { GitCompare, RotateCw, CircleCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { monitorSettingsCopy } from '@/lib/locales/monitor-settings-v3'
-import { hostNotificationRulesCopy } from '@/lib/locales/host-notification-rules'
+import { hostNotificationRulesCopy } from '@/lib/locales/monitoring-extras'
 import { Banner, CardHead, SwitchInput, mutedText, primaryButton, softBorder } from './monitor-settings-ui'
 
 interface Target { integration: KomariIntegration; nodeId: string; revision: number }

@@ -5,9 +5,8 @@ import { listKomariIntegrations, type KomariIntegration } from '@/lib/komari-con
 import { KomariApiError, listKomariClients, type KomariClient } from '@/lib/komari'
 import { mapKomariNodesToHosts } from '@/lib/komari-mapping'
 import { importMonitoringHost, editKomariMapping, getKomariMappingState, manualKomariMappings, type KomariMappingState } from '@/lib/komari-persistence'
-import { komariMappingCopy } from '@/lib/locales/komari-mappings'
+import { komariMappingCopy, monitoringModeCopy } from '@/lib/locales/monitoring-extras'
 import { useT } from '@/lib/i18n'
-import { monitoringModeCopy } from '@/lib/locales/monitoring-mode'
 import { requestUserDecision } from '@/lib/user-confirmation'
 import { Button } from './ui/button'
 

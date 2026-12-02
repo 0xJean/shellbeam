@@ -7,7 +7,7 @@ import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { MAX_BATCH_HOSTS } from '@/lib/multi-host-operations'
 import { CheckCircle2, CircleAlert, Loader2, Play, RotateCcw, Server, Wrench } from 'lucide-react'
-import { hostOverlaysCopy } from '@/lib/locales/host-overlays-v3'
+import { hostOverlaysCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 
 /** Operations intentionally exposed by the first finite batch slice. The

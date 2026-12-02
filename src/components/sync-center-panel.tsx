@@ -31,7 +31,7 @@ import type {
 } from '@/lib/sync'
 import { Button } from '@/components/ui/button'
 import { fill } from '@/lib/locales/probe-install'
-import { syncBackupCopy } from '@/lib/locales/sync-backup-v3'
+import { syncBackupCopy } from '@/lib/locales/app-extras'
 import { cn } from '@/lib/utils'
 import { PairDialog, ScanningView, PairingView, ConfirmingView, IncomingPairView, ConnectFailedView, type PairStep } from './sync-pairing-views'
 import { SyncPeerDetail } from './sync-peer-detail'

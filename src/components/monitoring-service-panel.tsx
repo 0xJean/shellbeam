@@ -1,4 +1,4 @@
-import { extensionCopy } from '@/lib/locales/monitoring-extension'
+import { extensionCopy } from '@/lib/locales/monitoring-extras'
 import { MonitoringChannelFields } from './monitoring-channel-fields'
 import { MonitoringLoadPolicyFields } from './monitoring-load-policy-fields'
 import { policyCopy, channelFields, type LoadEvent, type MonitoringNode } from '@/lib/monitoring-policy'

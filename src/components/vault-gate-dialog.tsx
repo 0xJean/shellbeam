@@ -14,7 +14,7 @@ import {
 import logoUrl from '@/assets/logo.png'
 import { useVault } from '@/contexts/vault-context'
 import { useT } from '@/lib/i18n'
-import { welcomeLockCopy } from '@/lib/locales/welcome-lock-v3'
+import { welcomeLockCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { cn } from '@/lib/utils'
 import type { VaultStatus } from '@/lib/vault'

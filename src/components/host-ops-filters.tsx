@@ -2,7 +2,7 @@ import { monitoringProviderLabel } from '@/lib/monitoring-presentation'
 import { NativeSelect } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { useT } from '@/lib/i18n'
-import { hostOverlaysCopy } from '@/lib/locales/host-overlays-v3'
+import { hostOverlaysCopy } from '@/lib/locales/app-extras'
 import { activeHostOpsFilterCount, DEFAULT_HOST_OPS_FILTERS, type HostOpsFilters } from '@/lib/host-ops-filters'
 import { ChevronRight, Info } from 'lucide-react'
 export function HostOpsAdvancedFilters({ value, onChange, osOptions, providerOptions = ['ssh-agentless', 'komari', 'shellbeam-agent', 'unknown'] }: { value: HostOpsFilters; onChange: (next: HostOpsFilters) => void; osOptions: string[]; providerOptions?: HostOpsFilters['provider'][] }) {

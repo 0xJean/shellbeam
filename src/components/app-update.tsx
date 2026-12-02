@@ -17,7 +17,7 @@ import {
   usesGitHubUpdates,
 } from '@/lib/app-update'
 import { useT } from '@/lib/i18n'
-import { appUpdateCopy } from '@/lib/locales/app-update'
+import { appUpdateCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { cn } from '@/lib/utils'
 import { ArrowUpCircle, Download, ExternalLink, Sparkles, X } from 'lucide-react'

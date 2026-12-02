@@ -26,7 +26,7 @@ import {
   useWorkspaceInventoryStates,
 } from '@/lib/workspace-inventory-state'
 import { fill } from '@/lib/locales/probe-install'
-import { workspaceToolsCopy } from '@/lib/locales/workspace-files-tools'
+import { workspaceToolsCopy } from '@/lib/locales/workspace-extras'
 import {
   Activity,
   AlertTriangle,

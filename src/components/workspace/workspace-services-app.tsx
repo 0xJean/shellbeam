@@ -2,7 +2,7 @@ import { Info, Play, Power, PowerOff, RotateCw, ScrollText, Square, SquareTermin
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { HostProfile } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
-import { workspaceProcSvcCopy } from '@/lib/locales/workspace-procsvc'
+import { workspaceProcSvcCopy } from '@/lib/locales/workspace-extras'
 import { cn } from '@/lib/utils'
 import { resolveWorkspaceHost, runWorkspaceRemoteCommand } from '@/lib/workspace-remote'
 import { runConfirmedOperation, type OperationJob } from '@/lib/operation-job'

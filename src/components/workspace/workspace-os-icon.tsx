@@ -50,11 +50,6 @@ export function getWorkspaceOsIconConfig(os: string | null | undefined) {
   return OS_ICON_CONFIGS.find(([pattern]) => pattern.test(value))?.[1] ?? { slug: 'linux', iconUrl: linuxIconUrl }
 }
 
-// eslint-disable-next-line react-refresh/only-export-components -- Co-located icon helper exported alongside WorkspaceOsIcon.
-export function getWorkspaceOsIconSlug(os: string | null | undefined) {
-  return getWorkspaceOsIconConfig(os)?.slug
-}
-
 interface WorkspaceOsIconProps {
   os?: string | null
   className?: string

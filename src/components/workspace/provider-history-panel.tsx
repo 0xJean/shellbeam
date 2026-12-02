@@ -5,7 +5,7 @@ import { SegmentedTabs } from '@/components/charts/chart-primitives'
 import { cn } from '@/lib/utils'
 import { RotateCw } from 'lucide-react'
 import { useT } from '@/lib/i18n'
-import { workspaceOverviewCopy } from '@/lib/locales/workspace-overview'
+import { workspaceOverviewCopy } from '@/lib/locales/workspace-extras'
 import { metricHistoryPaths, listProviderMetricHistory, type ProviderMetricHistoryPoint } from '@/lib/provider-history'
 
 const RANGES = [1, 6, 24, 168]

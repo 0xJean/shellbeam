@@ -1,5 +1,5 @@
 import { useT } from '@/lib/i18n'
-import { mobileTerminalV3Copy } from '@/lib/locales/mobile-terminal-v3'
+import { mobileTerminalV3Copy } from '@/lib/locales/app-extras'
 import { companionCopy } from '@/lib/locales/companion'
 import { fill } from '@/lib/locales/probe-install'
 import { cn } from '@/lib/utils'

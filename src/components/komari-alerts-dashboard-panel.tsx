@@ -6,7 +6,7 @@ import { isCurrentKomariAlert, loadCurrentKomariSource, type CurrentKomariSource
 import { groupKomariAlertIncidents } from '@/lib/komari-alert-incidents'
 import type { HostIncident } from './host-alerts-center'
 import { useT } from '@/lib/i18n'
-import { monitoringAlertsCopy } from '@/lib/locales/monitoring-alerts'
+import { monitoringAlertsCopy } from '@/lib/locales/monitoring-extras'
 import { loadNotificationPolicy } from '@/lib/notification-policy'
 import type { NotificationDispatchState } from '@/lib/notification-dispatch'
 import {

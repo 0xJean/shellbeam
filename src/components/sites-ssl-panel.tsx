@@ -11,7 +11,7 @@ import {
   type SiteSslScanResult,
 } from '@/lib/sites-ssl'
 import { fill } from '@/lib/locales/probe-install'
-import { workspaceOpsPanelsCopy } from '@/lib/locales/workspace-ops-panels'
+import { workspaceOpsPanelsCopy } from '@/lib/locales/workspace-extras'
 import { cn } from '@/lib/utils'
 import { CircleAlert, FileCheck, FlaskConical, RefreshCw, RotateCw, ScanSearch } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'

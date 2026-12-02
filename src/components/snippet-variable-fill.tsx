@@ -5,7 +5,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
-import { snippetsV3Copy } from '@/lib/locales/snippets-v3'
+import { snippetsV3Copy } from '@/lib/locales/workspace-extras'
 import { parseSnippetVariables, splitSnippetCommand, substituteSnippetVariables } from '@/lib/snippet-variables'
 import { cn } from '@/lib/utils'
 

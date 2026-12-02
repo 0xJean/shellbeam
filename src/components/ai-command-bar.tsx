@@ -543,6 +543,40 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
     return thread.turns
   }, [])
 
+  const cacheCurrentThread = useCallback((excludeThreadId?: string) => {
+    if (
+      turnsRef.current.length > 0
+      && threadRevisionRef.current > 0
+      && activeThreadIdRef.current !== excludeThreadId
+    ) {
+      localTranscriptsRef.current.set(activeThreadIdRef.current, {
+        revision: threadRevisionRef.current,
+        turns: cacheableTurns(turnsRef.current),
+      })
+    }
+  }, [])
+
+  const resetToFreshThread = useCallback((focusInput: boolean) => {
+    setActiveThreadId(nextId('thread'))
+    threadRevisionRef.current = 0
+    setTurns([])
+    setRestoredAt(null)
+    setExpandedGroups({})
+    if (focusInput) {
+      setInput('')
+      setReportedModel('')
+      setTimeout(() => inputRef.current?.focus(), 50)
+    }
+  }, [])
+
+  const activateThread = useCallback((thread: AIConversationThread) => {
+    setActiveThreadId(thread.id)
+    threadRevisionRef.current = threadRevision(thread)
+    setTurns(resolveThreadTurns(thread))
+    setRestoredAt(thread.savedAt)
+    setExpandedGroups({})
+  }, [resolveThreadTurns])
+
   const handleNewChat = useCallback(() => {
     handleCancel()
     stopCaptures()
@@ -560,38 +594,17 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
   const handleStartNewThread = useCallback(() => {
     handleCancel()
     stopCaptures()
-    if (turnsRef.current.length > 0 && threadRevisionRef.current > 0) {
-      localTranscriptsRef.current.set(activeThreadIdRef.current, {
-        revision: threadRevisionRef.current,
-        turns: cacheableTurns(turnsRef.current),
-      })
-    }
-    setActiveThreadId(nextId('thread'))
-    threadRevisionRef.current = 0
-    setTurns([])
-    setRestoredAt(null)
-    setExpandedGroups({})
-    setInput('')
-    setReportedModel('')
-    setTimeout(() => inputRef.current?.focus(), 50)
-  }, [handleCancel, stopCaptures])
+    cacheCurrentThread()
+    resetToFreshThread(true)
+  }, [cacheCurrentThread, handleCancel, resetToFreshThread, stopCaptures])
 
   const handleSelectThread = useCallback((thread: AIConversationThread) => {
     handleCancel()
     stopCaptures()
-    if (turnsRef.current.length > 0 && threadRevisionRef.current > 0 && activeThreadIdRef.current !== thread.id) {
-      localTranscriptsRef.current.set(activeThreadIdRef.current, {
-        revision: threadRevisionRef.current,
-        turns: cacheableTurns(turnsRef.current),
-      })
-    }
-    setActiveThreadId(thread.id)
-    threadRevisionRef.current = threadRevision(thread)
-    setTurns(resolveThreadTurns(thread))
-    setRestoredAt(thread.savedAt)
-    setExpandedGroups({})
+    cacheCurrentThread(thread.id)
+    activateThread(thread)
     setInput('')
-  }, [handleCancel, resolveThreadTurns, stopCaptures])
+  }, [activateThread, cacheCurrentThread, handleCancel, stopCaptures])
 
   const handleDeleteThread = useCallback((threadId: string) => {
     localTranscriptsRef.current.delete(threadId)
@@ -605,20 +618,10 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
     if (threadId === activeThreadId) {
       handleCancel()
       stopCaptures()
-      if (remaining[0]) {
-        setActiveThreadId(remaining[0].id)
-        threadRevisionRef.current = threadRevision(remaining[0])
-        setTurns(resolveThreadTurns(remaining[0]))
-        setRestoredAt(remaining[0].savedAt)
-      } else {
-        setActiveThreadId(nextId('thread'))
-        threadRevisionRef.current = 0
-        setTurns([])
-        setRestoredAt(null)
-      }
-      setExpandedGroups({})
+      if (remaining[0]) activateThread(remaining[0])
+      else resetToFreshThread(false)
     }
-  }, [activeThreadId, handleCancel, memoryKey, memoryVaultId, resolveThreadTurns, stopCaptures])
+  }, [activateThread, activeThreadId, handleCancel, memoryKey, memoryVaultId, resetToFreshThread, stopCaptures])
 
   const handleRefreshThreads = useCallback(() => {
     if (!memoryKey || !memoryVaultId) return

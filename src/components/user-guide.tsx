@@ -5,7 +5,7 @@ import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { GUIDE_CHAPTERS, loadGuideProgress, saveGuideProgress, type GuideDestination, type GuideProgress } from '@/lib/user-guide'
 import { INTERACTIVE_TOURS, type InteractiveTourId } from '@/lib/interactive-tour'
-import { guideAuditCopy } from '@/lib/locales/guide-audit-v3'
+import { guideAuditCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 
 /** Shortcuts to the walkthroughs people look for most, shown under the chapter list as in the v3 design. */

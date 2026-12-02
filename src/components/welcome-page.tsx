@@ -4,7 +4,7 @@ import {
   ArrowLeft, ArrowRight, Check, Eye, EyeOff, Loader2, Lock, Plus, QrCode, ShieldAlert,
 } from 'lucide-react'
 import { useT } from '@/lib/i18n'
-import { welcomeLockCopy } from '@/lib/locales/welcome-lock-v3'
+import { welcomeLockCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { useApp } from '@/contexts/app-context'
 import { useHosts } from '@/contexts/hosts-context'

@@ -1,4 +1,4 @@
-import { parseStoredConversation, turnsToRemember, type AITurn, type StoredConversation } from './ai-conversation'
+import { parseStoredConversation, turnsToRemember, type AITurn } from './ai-conversation'
 import { vaultOpenData, vaultSealData } from './vault'
 
 /**
@@ -175,14 +175,6 @@ export async function loadConversationBook(vaultId: string, key: string): Promis
   return result.status === 'ok' ? result.book : null
 }
 
-/** Backwards-compatible helper returning the active thread's turns. */
-export async function loadConversation(vaultId: string, key: string): Promise<StoredConversation | null> {
-  const book = await loadConversationBook(vaultId, key)
-  if (!book) return null
-  const active = book.threads.find((t) => t.id === book.activeId) ?? book.threads[0]
-  return active ? { savedAt: active.savedAt, turns: active.turns } : null
-}
-
 /**
  * Save or remove a specific thread inside the host's Vault-sealed thread book without clobbering
  * sibling terminals. If another panel modified the same thread since `expectedRevision`, the write
@@ -289,11 +281,6 @@ export function deleteConversationThread(
     remove(LEGACY_CONVERSATION_PREFIX + key)
     return null
   })
-}
-
-/** Backwards-compatible single-thread save. */
-export async function saveConversation(vaultId: string, key: string, turns: AITurn[]): Promise<void> {
-  await saveConversationThread(vaultId, key, 'default', turns)
 }
 
 /**

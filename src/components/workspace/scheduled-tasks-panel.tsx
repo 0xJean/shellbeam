@@ -16,7 +16,7 @@ import {
 } from '@/lib/scheduled-tasks'
 import { runWorkspaceRemoteCommand } from '@/lib/workspace-remote'
 import { fill } from '@/lib/locales/probe-install'
-import { workspaceOpsPanelsCopy } from '@/lib/locales/workspace-ops-panels'
+import { workspaceOpsPanelsCopy } from '@/lib/locales/workspace-extras'
 import { cn } from '@/lib/utils'
 import { CheckCircle2, CircleAlert, Info, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'

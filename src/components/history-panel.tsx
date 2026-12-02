@@ -1,8 +1,6 @@
 import { useState } from 'react'
-import { Clock, CheckCircle2, XCircle, ChevronDown, ChevronRight } from 'lucide-react'
+import { CheckCircle2, XCircle, ChevronDown, ChevronRight } from 'lucide-react'
 import type { HistoryEntry } from '@/lib/history'
-import { useCommandHistory } from '@/hooks/use-command-history'
-import { useVault } from '@/contexts/vault-context'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
@@ -62,58 +60,6 @@ export function HistoryEntryRow({ entry, compact }: { entry: HistoryEntry; compa
           )}
         </div>
       )}
-    </div>
-  )
-}
-
-export function HistoryPanel() {
-  const { t } = useT()
-  const { activeVaultId } = useVault()
-  const { entries, loading } = useCommandHistory(activeVaultId)
-  const [statusFilter, setStatusFilter] = useState<'all' | 'success' | 'failed'>('all')
-
-  const filtered = entries.filter((e) => {
-    if (statusFilter === 'success') return e.status === 'success'
-    if (statusFilter === 'failed') return e.status === 'failed'
-    return true
-  })
-
-  return (
-    <div className="space-y-4 p-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Clock className="h-5 w-5 text-primary" />
-          <h2 className="text-lg font-semibold">{t('history.title')}</h2>
-          <span className="text-xs text-muted-foreground">({filtered.length})</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {(['all', 'success', 'failed'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setStatusFilter(f)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                statusFilter === f ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted',
-              )}
-            >
-              {f === 'all' ? t('history.all') : f === 'success' ? t('history.success') : t('history.failed')}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {loading && <div className="py-8 text-center text-sm text-muted-foreground">{t('history.loading')}</div>}
-
-      {!loading && filtered.length === 0 && (
-        <div className="py-12 text-center text-sm text-muted-foreground">{t('history.empty')}</div>
-      )}
-
-      <div className="space-y-1">
-        {filtered.map((entry) => (
-          <HistoryEntryRow key={entry.id} entry={entry} />
-        ))}
-      </div>
     </div>
   )
 }

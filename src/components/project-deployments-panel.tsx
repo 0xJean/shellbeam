@@ -38,7 +38,7 @@ import {
 } from 'lucide-react'
 import { WorkspaceEmptyState } from './workspace/workspace-empty-state'
 import { AgentDeploymentsView } from './agent-deployments-view'
-import { agentDeploymentsCopy } from '@/lib/locales/agent-deployments'
+import { agentDeploymentsCopy } from '@/lib/locales/workspace-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { WorkspaceOsIcon } from './workspace/workspace-os-icon'
 import { WorkspaceResourceOverviewHeader } from './workspace/workspace-resource-overview-header'

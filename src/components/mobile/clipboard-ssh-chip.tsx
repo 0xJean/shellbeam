@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ClipboardPaste, CircleCheck } from 'lucide-react'
 import { useT } from '@/lib/i18n'
-import { mobileHostsCopy } from '@/lib/locales/mobile-hosts-v3'
+import { mobileHostsCopy } from '@/lib/locales/app-extras'
 import { cn } from '@/lib/utils'
 import { formatSshCommand, parseSshCommand, type ParsedSshCommand } from '@/lib/ssh-command-parse'
 
