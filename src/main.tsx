@@ -40,10 +40,13 @@ async function setupMainWindowState() {
 
   try {
     await appWindow.unmaximize().catch(() => {})
-    await appWindow.setSize(new PhysicalSize(restoreState.width, restoreState.height))
+    const applyGeometry: Promise<unknown>[] = [
+      appWindow.setSize(new PhysicalSize(restoreState.width, restoreState.height)),
+    ]
     if (restoreState.x != null && restoreState.y != null) {
-      await appWindow.setPosition(new PhysicalPosition(restoreState.x, restoreState.y))
+      applyGeometry.push(appWindow.setPosition(new PhysicalPosition(restoreState.x, restoreState.y)))
     }
+    await Promise.all(applyGeometry)
     if (restoreState.maximized) {
       await appWindow.maximize()
     }
@@ -118,10 +121,10 @@ async function setupMainWindowState() {
   }
 }
 
-async function bootstrap() {
+function bootstrap() {
   initAppearance()
   void startBarLayout()
-  await setupMainWindowState()
+  void setupMainWindowState()
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -130,4 +133,4 @@ async function bootstrap() {
   )
 }
 
-void bootstrap()
+bootstrap()

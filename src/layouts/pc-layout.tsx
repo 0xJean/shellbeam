@@ -1,7 +1,4 @@
 import { usePortForwardSummary } from '@/hooks/use-port-forward-summary'
-import { MobileTerminalDrawer } from '@/components/mobile/mobile-terminal-drawer'
-import { MobileHostsPage } from '@/components/mobile/mobile-hosts-page'
-import { FleetDashboard } from '@/components/dashboard/fleet-dashboard'
 import { requestSettingsCategory, SETTINGS_OPEN_EVENT } from '@/lib/settings-request'
 import {
   closeRemoteDesktopSession,
@@ -16,9 +13,6 @@ import {
 } from '@/lib/companion'
 import { syncAcceptPair } from '@/lib/sync'
 import { listen } from '@tauri-apps/api/event'
-import { IncomingPairView, PairDialog } from '@/components/sync-pairing-views'
-import { MobileRemoteSessionSheet } from '@/components/mobile/mobile-remote-session-sheet'
-import { MobileToolsPage } from '@/components/mobile-tools-page'
 import { isMobileDevice, useMobileBackHandler } from '@/lib/mobile-back'
 import { useBarLayout } from '@/lib/bar-layout'
 import { isToolPage } from '@/lib/mobile-navigation'
@@ -27,7 +21,6 @@ import { CLOSE_SESSION_REQUEST_EVENT, OPEN_KNOWN_HOSTS_REQUEST_EVENT, OPEN_SFTP_
 import { HostKeyConfirmDialog } from '@/components/host-key-confirm-dialog'
 import { InteractiveTour } from '@/components/interactive-tour'
 import { getBrowserTabRouteIndicator } from '@/components/browser/browser-view-state'
-import { BrowserOverviewDialog } from '@/components/browser/browser-overview-dialog'
 import { BrowserSwitcherDialog } from '@/components/browser/browser-switcher-dialog'
 import { MobileSessionHeader } from '@/components/mobile-session-header'
 import { MobileBottomNav, PcNavSidebar } from '@/components/pc-nav-sidebar'
@@ -35,11 +28,8 @@ import { PcSessionTabBar, type SessionBrowserTabMeta } from '@/components/pc-tab
 import { SessionCloseDialog } from '@/components/browser/session-close-dialog'
 import { SessionConnectPlaceholder } from '@/components/session-connect-placeholder'
 import { SessionTerminalView } from '@/components/session-terminal-view'
-import { TerminalRightSidebar } from '@/components/terminal-right-sidebar'
 import { WorkspaceAssetInventoryApp } from '@/components/workspace/workspace-asset-inventory-app'
 import { WorkspaceModeToggle } from '@/components/workspace/workspace-mode-toggle'
-import { HostCreateDialog } from '@/components/host-create-dialog'
-import { HostEditorDialog } from '@/components/host-editor-dialog'
 import { SshImportDialog } from '@/components/ssh-import-dialog'
 import { useApp } from '@/contexts/app-context'
 import { useHosts } from '@/contexts/hosts-context'
@@ -82,6 +72,50 @@ const MAX_BROWSER_SWITCHER_RECENTS = 80
 const HostsDashboard = lazy(async () => {
   const module = await import('@/components/hosts-dashboard')
   return { default: module.HostsDashboard }
+})
+const FleetDashboard = lazy(async () => {
+  const module = await import('@/components/dashboard/fleet-dashboard')
+  return { default: module.FleetDashboard }
+})
+const MobileHostsPage = lazy(async () => {
+  const module = await import('@/components/mobile/mobile-hosts-page')
+  return { default: module.MobileHostsPage }
+})
+const MobileTerminalDrawer = lazy(async () => {
+  const module = await import('@/components/mobile/mobile-terminal-drawer')
+  return { default: module.MobileTerminalDrawer }
+})
+const MobileRemoteSessionSheet = lazy(async () => {
+  const module = await import('@/components/mobile/mobile-remote-session-sheet')
+  return { default: module.MobileRemoteSessionSheet }
+})
+const MobileToolsPage = lazy(async () => {
+  const module = await import('@/components/mobile-tools-page')
+  return { default: module.MobileToolsPage }
+})
+const TerminalRightSidebar = lazy(async () => {
+  const module = await import('@/components/terminal-right-sidebar')
+  return { default: module.TerminalRightSidebar }
+})
+const HostCreateDialog = lazy(async () => {
+  const module = await import('@/components/host-create-dialog')
+  return { default: module.HostCreateDialog }
+})
+const HostEditorDialog = lazy(async () => {
+  const module = await import('@/components/host-editor-dialog')
+  return { default: module.HostEditorDialog }
+})
+const BrowserOverviewDialog = lazy(async () => {
+  const module = await import('@/components/browser/browser-overview-dialog')
+  return { default: module.BrowserOverviewDialog }
+})
+const PairDialog = lazy(async () => {
+  const module = await import('@/components/sync-pairing-views')
+  return { default: module.PairDialog }
+})
+const IncomingPairView = lazy(async () => {
+  const module = await import('@/components/sync-pairing-views')
+  return { default: module.IncomingPairView }
 })
 const BrowserView = lazy(async () => {
   const module = await import('@/components/browser/browser-view')
@@ -1035,54 +1069,64 @@ export function PcLayout() {
         onAccept={sessions.acceptPendingHostKey}
         onReject={sessions.rejectPendingHostKey}
       />
-      <PairDialog
-        open={incomingPairRequest != null}
-        step="incoming"
-        onClose={() => {
-          setIncomingPairRequest(null)
-          setIncomingPairError('')
-        }}
-      >
-        {incomingPairRequest && (
-          <IncomingPairView
-            request={incomingPairRequest}
-            pairingBusy={incomingPairBusy}
-            pairingError={incomingPairError}
-            onAccept={() => void handleAcceptGlobalIncomingPair()}
-            onCancel={() => {
+      {incomingPairRequest && (
+        <Suspense fallback={null}>
+          <PairDialog
+            open={true}
+            step="incoming"
+            onClose={() => {
               setIncomingPairRequest(null)
               setIncomingPairError('')
             }}
+          >
+            <IncomingPairView
+              request={incomingPairRequest}
+              pairingBusy={incomingPairBusy}
+              pairingError={incomingPairError}
+              onAccept={() => void handleAcceptGlobalIncomingPair()}
+              onCancel={() => {
+                setIncomingPairRequest(null)
+                setIncomingPairError('')
+              }}
+            />
+          </PairDialog>
+        </Suspense>
+      )}
+      {assetEditingHost && (
+        <Suspense fallback={null}>
+          <HostEditorDialog
+            host={assetEditingHost}
+            defaultUsername={hostsCtx.defaultUsername}
+            vaultKeys={vault.vaultKeys}
+            vaultUnlocked={vault.vaultStatusState?.unlocked ?? false}
+            onSaveToVault={hostsCtx.handleSaveToVault}
+            onLoadVaultSecret={vault.handleRevealSecret}
+            vaultName={vault.vaults.find((item) => item.id === vault.activeVaultId)?.name ?? 'Vault'}
+            existingGroups={allExistingGroups}
+            existingTags={allExistingTags}
+            onSubmit={handleSubmitAssetHostEdit}
+            onCancel={() => setAssetEditingHost(null)}
           />
-        )}
-      </PairDialog>
-      <HostEditorDialog
-        host={assetEditingHost}
-        defaultUsername={hostsCtx.defaultUsername}
-        vaultKeys={vault.vaultKeys}
-        vaultUnlocked={vault.vaultStatusState?.unlocked ?? false}
-        onSaveToVault={hostsCtx.handleSaveToVault}
-        onLoadVaultSecret={vault.handleRevealSecret}
-        vaultName={vault.vaults.find((item) => item.id === vault.activeVaultId)?.name ?? 'Vault'}
-        existingGroups={allExistingGroups}
-        existingTags={allExistingTags}
-        onSubmit={handleSubmitAssetHostEdit}
-        onCancel={() => setAssetEditingHost(null)}
-      />
-      <HostCreateDialog
-        vaultId={vault.activeVaultId}
-        open={assetCreateHostOpen}
-        defaultUsername={hostsCtx.defaultUsername}
-        vaultKeys={vault.vaultKeys}
-        vaultUnlocked={vault.vaultStatusState?.unlocked ?? false}
-        onSaveToVault={hostsCtx.handleSaveToVault}
-        onLoadVaultSecret={vault.handleRevealSecret}
-        vaultName={vault.vaults.find((item) => item.id === vault.activeVaultId)?.name ?? 'Vault'}
-        existingGroups={allExistingGroups}
-        existingTags={allExistingTags}
-        onSubmit={handleSubmitAssetHostCreate}
-        onCancel={() => setAssetCreateHostOpen(false)}
-      />
+        </Suspense>
+      )}
+      {assetCreateHostOpen && (
+        <Suspense fallback={null}>
+          <HostCreateDialog
+            vaultId={vault.activeVaultId}
+            open={assetCreateHostOpen}
+            defaultUsername={hostsCtx.defaultUsername}
+            vaultKeys={vault.vaultKeys}
+            vaultUnlocked={vault.vaultStatusState?.unlocked ?? false}
+            onSaveToVault={hostsCtx.handleSaveToVault}
+            onLoadVaultSecret={vault.handleRevealSecret}
+            vaultName={vault.vaults.find((item) => item.id === vault.activeVaultId)?.name ?? 'Vault'}
+            existingGroups={allExistingGroups}
+            existingTags={allExistingTags}
+            onSubmit={handleSubmitAssetHostCreate}
+            onCancel={() => setAssetCreateHostOpen(false)}
+          />
+        </Suspense>
+      )}
       {assetSshImportOpen && (
         <SshImportDialog
           vaultId={vault.activeVaultId}
@@ -1100,33 +1144,39 @@ export function PcLayout() {
           setPendingCloseSessionId(null)
         }}
       />
-      <BrowserSwitcherDialog
-        open={effectiveBrowserSwitcherOpen}
-        onOpenChange={handleBrowserSwitcherOpenChange}
-        inputRef={browserSwitcherInputRef}
-        query={browserSwitcherQuery}
-        onQueryChange={handleBrowserSwitcherQueryChange}
-        entries={filteredBrowserSwitcherEntries}
-        activeIndex={effectiveBrowserSwitcherActiveIndex}
-        onActiveIndexChange={setBrowserSwitcherActiveIndex}
-        onCommit={handleCommitBrowserSwitcherEntry}
-        onCloseTab={handleCloseBrowserSwitcherTab}
-        onClearSession={handleClearBrowserSwitcherSession}
-      />
-      <BrowserOverviewDialog
-        open={browserOverviewOpen}
-        onOpenChange={setBrowserOverviewOpen}
-        scope={browserOverviewScope}
-        onScopeChange={setBrowserOverviewScope}
-        getScopeLabel={getBrowserScopeLabel}
-        scopeCounts={browserOverviewCounts}
-        query={browserOverviewQuery}
-        onQueryChange={setBrowserOverviewQuery}
-        sessions={filteredResumableBrowserSessions}
-        visibleTabCount={filteredBrowserOverviewTabCount}
-        onResumeSession={handleResumeBrowserSession}
-        onResumeTab={handleResumeBrowserTab}
-      />
+      {effectiveBrowserSwitcherOpen && (
+        <BrowserSwitcherDialog
+          open={effectiveBrowserSwitcherOpen}
+          onOpenChange={handleBrowserSwitcherOpenChange}
+          inputRef={browserSwitcherInputRef}
+          query={browserSwitcherQuery}
+          onQueryChange={handleBrowserSwitcherQueryChange}
+          entries={filteredBrowserSwitcherEntries}
+          activeIndex={effectiveBrowserSwitcherActiveIndex}
+          onActiveIndexChange={setBrowserSwitcherActiveIndex}
+          onCommit={handleCommitBrowserSwitcherEntry}
+          onCloseTab={handleCloseBrowserSwitcherTab}
+          onClearSession={handleClearBrowserSwitcherSession}
+        />
+      )}
+      {browserOverviewOpen && (
+        <Suspense fallback={null}>
+          <BrowserOverviewDialog
+            open={browserOverviewOpen}
+            onOpenChange={setBrowserOverviewOpen}
+            scope={browserOverviewScope}
+            onScopeChange={setBrowserOverviewScope}
+            getScopeLabel={getBrowserScopeLabel}
+            scopeCounts={browserOverviewCounts}
+            query={browserOverviewQuery}
+            onQueryChange={setBrowserOverviewQuery}
+            sessions={filteredResumableBrowserSessions}
+            visibleTabCount={filteredBrowserOverviewTabCount}
+            onResumeSession={handleResumeBrowserSession}
+            onResumeTab={handleResumeBrowserTab}
+          />
+        </Suspense>
+      )}
       {(!hasVerticalBar || sessions.pcSessionTabs.length > 0) && (
       <div className="hidden shrink-0 md:block">
         <PcSessionTabBar
@@ -1285,32 +1335,34 @@ export function PcLayout() {
               })}
             </div>
             {sessions.pcActiveSessionId && activeWorkspaceMode === 'terminal' && (
-              <TerminalRightSidebar
-                visible={rightSidebarOpen}
-                onClose={toggleRightSidebar}
-                hostAddress={sessions.pcSessionTabs.find((t) => t.sessionId === sessions.pcActiveSessionId)?.hostAddress ?? ''}
-                snippets={snippets.snippets}
-                onApplySnippet={(cmd) => {
-                  const sid = sessions.pcActiveSessionId
-                  if (sid) {
-                    sessions.sendRaw(sid, cmd)
-                    app.setOutput(t('terminal.snippetPasted'))
-                  }
-                }}
-                onRunSnippet={(cmd) => {
-                  const sid = sessions.pcActiveSessionId
-                  if (sid) {
-                    sessions.sendRaw(sid, cmd + '\n')
-                    app.setOutput(t('terminal.snippetPasted'))
-                  }
-                }}
-                terminalPrefs={app.terminalPrefs}
-                onTerminalPrefsChange={app.updateTerminalPrefs}
-                onSearchToggle={() => { if (sessions.pcActiveSessionId) requestTerminalSearchToggle(sessions.pcActiveSessionId) }}
-                searchVisible={!!sessions.pcActiveSessionId && terminalSearchOpen[sessions.pcActiveSessionId] === true}
-                hosts={hostsCtx.hosts}
-                vaultId={vault.activeVaultId}
-              />
+              <Suspense fallback={null}>
+                <TerminalRightSidebar
+                  visible={rightSidebarOpen}
+                  onClose={toggleRightSidebar}
+                  hostAddress={sessions.pcSessionTabs.find((t) => t.sessionId === sessions.pcActiveSessionId)?.hostAddress ?? ''}
+                  snippets={snippets.snippets}
+                  onApplySnippet={(cmd) => {
+                    const sid = sessions.pcActiveSessionId
+                    if (sid) {
+                      sessions.sendRaw(sid, cmd)
+                      app.setOutput(t('terminal.snippetPasted'))
+                    }
+                  }}
+                  onRunSnippet={(cmd) => {
+                    const sid = sessions.pcActiveSessionId
+                    if (sid) {
+                      sessions.sendRaw(sid, cmd + '\n')
+                      app.setOutput(t('terminal.snippetPasted'))
+                    }
+                  }}
+                  terminalPrefs={app.terminalPrefs}
+                  onTerminalPrefsChange={app.updateTerminalPrefs}
+                  onSearchToggle={() => { if (sessions.pcActiveSessionId) requestTerminalSearchToggle(sessions.pcActiveSessionId) }}
+                  searchVisible={!!sessions.pcActiveSessionId && terminalSearchOpen[sessions.pcActiveSessionId] === true}
+                  hosts={hostsCtx.hosts}
+                  vaultId={vault.activeVaultId}
+                />
+              </Suspense>
             )}
           </div>
         )}
@@ -1456,30 +1508,32 @@ export function PcLayout() {
               })}
               </div>
               {mobileActiveSessionId && mobileWorkspaceMode === 'terminal' && (
-                <MobileTerminalDrawer
-                  visible={mobileDrawerOpen}
-                  onClose={toggleMobileDrawer}
-                  hostAddress={sessions.pcSessionTabs.find((t) => t.sessionId === mobileActiveSessionId)?.hostAddress ?? ''}
-                  snippets={snippets.snippets}
-                  onApplySnippet={(cmd) => {
-                    if (mobileActiveSessionId) {
-                      sessions.sendRaw(mobileActiveSessionId, cmd)
-                      app.setOutput(t('terminal.snippetPasted'))
-                    }
-                  }}
-                  onRunSnippet={(cmd) => {
-                    if (mobileActiveSessionId) {
-                      sessions.sendRaw(mobileActiveSessionId, cmd + '\n')
-                      app.setOutput(t('terminal.snippetPasted'))
-                    }
-                  }}
-                  terminalPrefs={app.terminalPrefs}
-                  onTerminalPrefsChange={app.updateTerminalPrefs}
-                  onSearchToggle={() => { if (mobileActiveSessionId) requestTerminalSearchToggle(mobileActiveSessionId) }}
-                  searchVisible={!!mobileActiveSessionId && terminalSearchOpen[mobileActiveSessionId] === true}
-                  hosts={hostsCtx.hosts}
-                  vaultId={vault.activeVaultId}
-                />
+                <Suspense fallback={null}>
+                  <MobileTerminalDrawer
+                    visible={mobileDrawerOpen}
+                    onClose={toggleMobileDrawer}
+                    hostAddress={sessions.pcSessionTabs.find((t) => t.sessionId === mobileActiveSessionId)?.hostAddress ?? ''}
+                    snippets={snippets.snippets}
+                    onApplySnippet={(cmd) => {
+                      if (mobileActiveSessionId) {
+                        sessions.sendRaw(mobileActiveSessionId, cmd)
+                        app.setOutput(t('terminal.snippetPasted'))
+                      }
+                    }}
+                    onRunSnippet={(cmd) => {
+                      if (mobileActiveSessionId) {
+                        sessions.sendRaw(mobileActiveSessionId, cmd + '\n')
+                        app.setOutput(t('terminal.snippetPasted'))
+                      }
+                    }}
+                    terminalPrefs={app.terminalPrefs}
+                    onTerminalPrefsChange={app.updateTerminalPrefs}
+                    onSearchToggle={() => { if (mobileActiveSessionId) requestTerminalSearchToggle(mobileActiveSessionId) }}
+                    searchVisible={!!mobileActiveSessionId && terminalSearchOpen[mobileActiveSessionId] === true}
+                    hosts={hostsCtx.hosts}
+                    vaultId={vault.activeVaultId}
+                  />
+                </Suspense>
               )}
             </div>
           )}
@@ -1535,7 +1589,11 @@ export function PcLayout() {
                   <ChevronLeft className="h-5 w-5" />{t('nav.tools')}
                 </button>
               )}
-              {app.pcSidebarNav === 'tools' && <MobileToolsPage vaultId={vault.activeVaultId} onNavigate={app.setPcSidebarNav} />}
+              {app.pcSidebarNav === 'tools' && (
+                <Suspense fallback={<DashboardSectionFallback />}>
+                  <MobileToolsPage vaultId={vault.activeVaultId} onNavigate={app.setPcSidebarNav} />
+                </Suspense>
+              )}
               {app.pcSidebarNav === 'guide' && (
                 <Suspense fallback={<DashboardSectionFallback />}>
                   <UserGuide onStartTour={(id) => {
@@ -1553,17 +1611,19 @@ export function PcLayout() {
                 </Suspense>
               )}
               {app.pcSidebarNav === 'dashboard' && (
-                <div className="min-h-full p-4 md:p-6">
-                  <FleetDashboard
-                    hosts={hostsCtx.hosts}
-                    vaultId={vault.activeVaultId}
-                    unlocked={vault.vaultStatusState?.unlocked ?? false}
-                    onSaveToVault={vault.handleSaveSecret}
-                    onLoadVaultSecret={vault.handleRevealSecret}
-                    onOpenHost={(hostId) => { void sessions.openHostWorkspace(hostId, 'charts'); app.setPcSidebarNav('terminal') }}
-                    onOpenAlerts={() => app.setPcSidebarNav('hosts')}
-                  />
-                </div>
+                <Suspense fallback={<DashboardSectionFallback />}>
+                  <div className="min-h-full p-4 md:p-6">
+                    <FleetDashboard
+                      hosts={hostsCtx.hosts}
+                      vaultId={vault.activeVaultId}
+                      unlocked={vault.vaultStatusState?.unlocked ?? false}
+                      onSaveToVault={vault.handleSaveSecret}
+                      onLoadVaultSecret={vault.handleRevealSecret}
+                      onOpenHost={(hostId) => { void sessions.openHostWorkspace(hostId, 'charts'); app.setPcSidebarNav('terminal') }}
+                      onOpenAlerts={() => app.setPcSidebarNav('hosts')}
+                    />
+                  </div>
+                </Suspense>
               )}
               {app.pcSidebarNav === 'hosts' && (isMd ? (
                 <Suspense fallback={<DashboardSectionFallback />}>
@@ -1600,7 +1660,8 @@ export function PcLayout() {
                   </div>
                 </Suspense>
               ) : (
-                <MobileHostsPage
+                <Suspense fallback={<DashboardSectionFallback />}>
+                  <MobileHostsPage
                   hosts={hostsCtx.hosts}
                   trustedPeers={sync.trustedPeers}
                   activeVaultId={vault.activeVaultId}
@@ -1625,6 +1686,7 @@ export function PcLayout() {
                   openAddForm={hostsCtx.pcOpenAddHost}
                   onAddFormClose={() => hostsCtx.setPcOpenAddHost(false)}
                 />
+                </Suspense>
               ))}
               {app.pcSidebarNav === 'asset-inventory' && (
                 <div className="h-full min-h-0 p-4 md:p-6">
@@ -1855,14 +1917,16 @@ export function PcLayout() {
         />
       )}
       {activeRemoteDesktopSession && (
-        <MobileRemoteSessionSheet
-          session={activeRemoteDesktopSession}
-          desktopName={companionStatus.peerDeviceName || 'Desktop'}
-          canControl={companionStatus.permissions?.allowTerminalControl !== false}
-          aiSnapshot={companionWorkspace.aiBySession[activeRemoteDesktopSession.sessionId] ?? null}
-          hosts={hostsCtx.hosts}
-          onClose={closeRemoteDesktopSession}
-        />
+        <Suspense fallback={null}>
+          <MobileRemoteSessionSheet
+            session={activeRemoteDesktopSession}
+            desktopName={companionStatus.peerDeviceName || 'Desktop'}
+            canControl={companionStatus.permissions?.allowTerminalControl !== false}
+            aiSnapshot={companionWorkspace.aiBySession[activeRemoteDesktopSession.sessionId] ?? null}
+            hosts={hostsCtx.hosts}
+            onClose={closeRemoteDesktopSession}
+          />
+        </Suspense>
       )}
     </div>
   )
