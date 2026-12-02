@@ -42,6 +42,7 @@ vi.mock('@/lib/known-hosts', () => ({
 
 describe('sftp dual pane', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     localHomeDir.mockReset()
     localListDir.mockReset()
     sftpListDir.mockReset()

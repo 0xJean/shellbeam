@@ -35,6 +35,7 @@ function deferred<T>() {
 
 describe('operation jobs', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     invoke.mockReset()
   })
 
