@@ -175,22 +175,3 @@ export function KomariProbeOpsView({ host, link, operationAudits = [], onAction,
     </div>
   )
 }
-
-/** A small aggregate for nodes which cannot safely be attached to a host row. */
-export function KomariProbeMappingNotice({ links }: { links: KomariProbeLink[] }) {
-  const { t } = useT()
-  const pending = links.filter((link) => link.status !== 'linked')
-  if (pending.length === 0) return null
-  const conflicts = pending.filter((link) => link.status === 'conflict').length
-  const unmapped = pending.length - conflicts
-  return (
-    <div data-testid="komari-probe-mapping-notice" className="mb-3 flex min-w-0 items-start gap-2 rounded-xl border border-[color:var(--workspace-status-warn-border)] bg-[var(--workspace-status-warn-bg)] px-3 py-2 text-xs text-[var(--workspace-status-warn-text)]">
-      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <div className="min-w-0">
-        <div className="font-semibold">{t('workspace.komariProbe.mappingNotice.title')}</div>
-        <div className="mt-0.5 truncate">{t('workspace.komariProbe.mappingNotice.description', { unmapped, conflicts })}</div>
-        <div className="mt-1 truncate font-mono text-[10px] opacity-80">{pending.map((link) => link.nodeId).join(', ')}</div>
-      </div>
-    </div>
-  )
-}

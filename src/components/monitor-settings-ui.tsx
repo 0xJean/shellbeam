@@ -3,7 +3,6 @@ import { Info, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export const mutedText = 'text-[color:var(--workspace-text-muted)]'
-export const subtleText = 'text-[color:var(--workspace-text-subtle)]'
 export const softBorder = 'border-[color:var(--workspace-border-soft)]'
 export const primaryButton = 'bg-[color:var(--workspace-primary-500)] text-white hover:bg-[color:var(--workspace-primary-500)] hover:opacity-90'
 export const dangerButton = 'bg-[color:var(--workspace-status-bad-bg)] text-[color:var(--workspace-status-bad-text)] hover:bg-[color:var(--workspace-status-bad-bg)] hover:opacity-90'

@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react'
 import type { HostProfile } from '@/lib/hosts'
+import { createExternalRecordStore } from './external-record-store'
 import {
   getServerMonitorHostKey,
   type ServerMonitorHistoryPoint,
@@ -13,39 +13,14 @@ export interface ServerMonitorHostState {
   history: ServerMonitorHistoryPoint[]
 }
 
-type Listener = () => void
+const store = createExternalRecordStore<ServerMonitorHostState>()
 
-let states: Record<string, ServerMonitorHostState> = {}
-const listeners = new Set<Listener>()
-
-function emit() {
-  listeners.forEach((listener) => listener())
-}
-
-export function getServerMonitorStates() {
-  return states
-}
-
-export function subscribeServerMonitorStates(listener: Listener) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function setServerMonitorStates(
-  updater: (current: Record<string, ServerMonitorHostState>) => Record<string, ServerMonitorHostState>,
-) {
-  states = updater(states)
-  emit()
-}
-
-export function mergeServerMonitorStates(next: Record<string, ServerMonitorHostState>) {
-  setServerMonitorStates((current) => ({ ...current, ...next }))
-}
-
-export function clearServerMonitorStates() {
-  states = {}
-  emit()
-}
+export const getServerMonitorStates = store.get
+export const subscribeServerMonitorStates = store.subscribe
+export const setServerMonitorStates = store.set
+export const mergeServerMonitorStates = store.merge
+export const clearServerMonitorStates = store.clear
+export const useServerMonitorStates = store.useStore
 
 export function pruneServerMonitorStates(hosts: HostProfile[]) {
   const validKeys = new Set(hosts.map(getServerMonitorHostKey))
@@ -59,7 +34,7 @@ export function pruneServerMonitorStates(hosts: HostProfile[]) {
 }
 
 export function getServerMonitorStateForHost(host: HostProfile | undefined) {
-  return host ? states[getServerMonitorHostKey(host)] : undefined
+  return host ? store.get()[getServerMonitorHostKey(host)] : undefined
 }
 
 export function createServerMonitorLatest(
@@ -102,17 +77,4 @@ export function getServerMonitorFailureStatus(
 ): ServerMonitorStatus {
   if (!previous?.lastSuccessAt) return 'offline'
   return now - previous.lastSuccessAt <= offlineAfterMs ? 'stale' : 'offline'
-}
-
-export function useServerMonitorStates() {
-  return useSyncExternalStore(subscribeServerMonitorStates, getServerMonitorStates, getServerMonitorStates)
-}
-
-export function getServerMonitorStatusLabel(status: ServerMonitorStatus | undefined) {
-  if (status === 'online') return 'online'
-  if (status === 'stale') return 'stale'
-  if (status === 'offline') return 'offline'
-  if (status === 'paused') return 'paused'
-  if (status === 'unsupported') return 'unsupported'
-  return 'checking'
 }

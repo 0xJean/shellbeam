@@ -1,6 +1,7 @@
 import { NativeSelect } from '@/components/ui/select'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVault } from '@/contexts/vault-context'
+import { explainCompatibleAgentError, isUnsettledProbeRecord, useProbePlanRegistry } from '@/hooks/use-probe-plan-lifecycle'
 import { useT } from '@/lib/i18n'
 import { hasSshConnection, type HostProfile } from '@/lib/hosts'
 import { requestUserDecision } from '@/lib/user-confirmation'
@@ -44,14 +45,14 @@ export function CompatibleAgentPanel({ host, integrationId }: { host: HostProfil
   const [record, setRecord] = useState<CompatibleAgentRecord | null>(null)
   const [endpoint, setEndpoint] = useState(''); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('')
   const [transferPending, setTransferPending] = useState(false)
-  const refreshTransfer = useCallback(() => { const valid = captureVaultScope(); const epoch = ++readEpoch.current; void readCompatibleAgent(vaultId, host.id).then(r => { if (live.current && valid() && epoch === readEpoch.current) setRecord(r) }).catch(() => {}) }, [captureVaultScope, vaultId, host.id])
+  const readEpoch = useRef(0); const running = useRef(false)
+  const { live, plans } = useProbePlanRegistry()
+  const refreshTransfer = useCallback(() => { const valid = captureVaultScope(); const epoch = ++readEpoch.current; void readCompatibleAgent(vaultId, host.id).then(r => { if (live.current && valid() && epoch === readEpoch.current) setRecord(r) }).catch(() => {}) }, [captureVaultScope, vaultId, host.id, live])
   const [legacyUnit, setLegacyUnit] = useState('komari-agent.service'); const [migrationEndpoint, setMigrationEndpoint] = useState('')
   const [error, setError] = useState(''); const [code, setCode] = useState(''); const [policy, setPolicy] = useState<CompatibleAgentPolicy | null>(null)
   // Preserve unfinished separators while editing. Splitting and filtering on
   // each keystroke erases a just-typed comma and joins the next host to it.
   const [policyHosts, setPolicyHosts] = useState('')
-  const readEpoch = useRef(0); const live = useRef(true); const running = useRef(false); const plans = useRef(new Set<string>())
-  useEffect(() => { live.current = true; const ids = plans.current; return () => { live.current = false; for (const id of ids) void cancelCompatibleAgent(id).catch(() => {}); ids.clear() } }, [])
   useEffect(() => { const epoch = ++readEpoch.current; const valid = captureVaultScope(); let current = true; void readCompatibleAgent(vaultId, host.id).then(r => { if (current && epoch === readEpoch.current && valid()) { setRecord(r); if (r) setEndpoint(r.endpoint) } }).catch(() => {}); return () => { current = false } }, [vaultId, host.id, captureVaultScope])
   useEffect(() => {
     const changed = (event: Event) => { const detail = (event as CustomEvent<{ vaultId: string; hostIds: string[] }>).detail; if (detail?.vaultId === vaultId && detail.hostIds.includes(host.id)) refreshTransfer() }
@@ -59,8 +60,9 @@ export function CompatibleAgentPanel({ host, integrationId }: { host: HostProfil
     return () => window.removeEventListener('shellbeam:probe-deployment-changed', changed)
   }, [vaultId, host.id, refreshTransfer])
   const explain = (cause: unknown) => {
-    const raw = String(cause).match(/(?:KOMARI_AGENT|MONITORING)_[A-Z_]+/)?.[0] ?? 'KOMARI_AGENT_OPERATION_FAILED'; setCode(raw)
-    return /SHELLBEAM_REQUIRED/.test(raw) ? c.ownRelease : /LEGACY_UNTRUSTED|LEGACY_UNSUPPORTED/.test(raw) ? c.legacyUnsupported : /NO_UPGRADE/.test(raw) ? c.noUpgrade : /READBACK/.test(raw) ? c.readback : /ALREADY_REPORTING/.test(raw) ? c.nodeOnline : /EXTERNAL|UNMANAGED/.test(raw) ? c.external : /CHANGED|SCOPE/.test(raw) ? c.changed : /CATALOG_EXPIRED|CATALOG_ROLLBACK/.test(raw) ? c.catalogStale : /RELEASE|CATALOG|SIGNATURE|ARTIFACT|POLICY|ARCHITECTURE/.test(raw) ? c.releaseError : /REPORT/.test(raw) ? c.report : /SSH/.test(raw) ? c.connection : c.generic
+    const explained = explainCompatibleAgentError(cause, c)
+    setCode(explained.code)
+    return explained.message
   }
   const work = async (fn: (current: () => boolean) => Promise<void>) => {
     if (running.current || vaultId !== activeVaultId) return
@@ -89,7 +91,7 @@ export function CompatibleAgentPanel({ host, integrationId }: { host: HostProfil
   })
   const statusValue = record ? c[record.status as keyof typeof c] : c.notManaged
   const status = typeof statusValue === 'string' ? statusValue : c.unknown
-  const unsettled = transferPending || record?.status === 'migrated' || !!record && ['prepared', 'dispatched', 'unknown'].includes(record.status)
+  const unsettled = transferPending || isUnsettledProbeRecord(record)
   const released = record?.observation.status === 'released'
   const installed = !!record?.current && !['retired', 'absent'].includes(record.observation.status)
   const origin = probeReleaseIdentity(record?.current?.manifest)

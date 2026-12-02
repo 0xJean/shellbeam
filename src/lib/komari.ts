@@ -1,7 +1,5 @@
 import type { ServerMonitorSnapshot } from './server-monitor'
 
-export const KOMARI_API_VERSION = 1
-
 export interface KomariClient {
   uuid: string
   name: string

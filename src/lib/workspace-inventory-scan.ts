@@ -1,6 +1,7 @@
-import { COLLECTION_LIMITS, collectionConcurrency } from './collection-limits'
+import { COLLECTION_LIMITS } from './collection-limits'
 import { scopeObservationHosts } from './host-observation-scope'
 import { hasSshConnection, type HostProfile } from './hosts'
+import { errorMessage, runBoundedHostPool } from './monitoring-utils'
 import {
   getWorkspaceInventoryHostKey,
   loadWorkspaceInventoryPersistedCache,
@@ -85,7 +86,6 @@ export async function scanWorkspaceInventoryHosts({
 
   if (targetHosts.length === 0) return { scannedHosts: [], skippedHosts }
 
-  const pending = targetHosts.slice()
   const scanId = createWorkspaceInventoryScanId()
   const previousStates = targetHosts.reduce<Record<string, WorkspaceInventoryHostState | undefined>>((next, host) => {
     const key = getWorkspaceInventoryHostKey(host)
@@ -96,11 +96,8 @@ export async function scanWorkspaceInventoryHosts({
 
   mergeWorkspaceInventoryStates(scanningStates)
 
-  async function worker() {
-    while (pending.length > 0 && isCurrent()) {
-      const host = pending.shift()
-      if (!host) return
-
+  try {
+    await runBoundedHostPool(targetHosts, concurrency, isCurrent, async (host) => {
       const key = getWorkspaceInventoryHostKey(host)
       try {
         const scheduled = await probeRegistry.probe({
@@ -121,7 +118,7 @@ export async function scanWorkspaceInventoryHosts({
           const error = probe.errors[0]?.message ?? 'unsupported_os'
           void saveWorkspaceInventoryHostStateSnapshot(host, 'unsupported', updatedAt, error)
           mergeWorkspaceInventoryStates({ [key]: { status: 'unsupported', updatedAt, error } })
-          continue
+          return
         }
         if (!probe.inventory || (scheduled.recovered && !vaultId)) {
           throw new Error(probe.errors[0]?.message || 'workspace inventory returned no usable data')
@@ -140,44 +137,34 @@ export async function scanWorkspaceInventoryHosts({
           const updatedAt = previousState?.updatedAt ?? probe.inventory.freshness.sampledAt
           const error = probe.errors[0]?.message || 'Probe returned stale inventory'
           void saveWorkspaceInventoryHostStateSnapshot(host, 'ready', updatedAt, error)
-          const nextState: WorkspaceInventoryHostState = {
-            status: 'ready',
-            inventory: previousState?.inventory ?? inventory,
-            updatedAt,
-            error,
-          }
-          mergeWorkspaceInventoryStates({ [key]: nextState })
-          continue
+          mergeWorkspaceInventoryStates({
+            [key]: { status: 'ready', inventory: previousState?.inventory ?? inventory, updatedAt, error },
+          })
+          return
         }
         const cacheEntry = await saveWorkspaceInventoryCacheEntry(host, inventory)
         if (!isCurrent()) return
         void saveWorkspaceInventoryHostStateSnapshot(host, 'ready', cacheEntry.updatedAt)
-        const nextState: WorkspaceInventoryHostState = {
-          status: 'ready',
-          inventory: cacheEntry.inventory,
-          updatedAt: cacheEntry.updatedAt,
-        }
-        mergeWorkspaceInventoryStates({ [key]: nextState })
+        mergeWorkspaceInventoryStates({
+          [key]: { status: 'ready', inventory: cacheEntry.inventory, updatedAt: cacheEntry.updatedAt },
+        })
       } catch (error) {
         if (!isCurrent()) return
-        const message = error instanceof Error ? error.message : String(error)
+        const message = errorMessage(error)
         const previousState = getWorkspaceInventoryStates()[key]
         const updatedAt = Date.now()
         const status = isUnsupportedProbeError(error) ? 'unsupported' : 'error'
         void saveWorkspaceInventoryHostStateSnapshot(host, status, updatedAt, message)
-        const nextState: WorkspaceInventoryHostState = {
-          status,
-          inventory: status === 'unsupported' ? undefined : previousState?.inventory,
-          updatedAt,
-          error: message,
-        }
-        mergeWorkspaceInventoryStates({ [key]: nextState })
+        mergeWorkspaceInventoryStates({
+          [key]: {
+            status,
+            inventory: status === 'unsupported' ? undefined : previousState?.inventory,
+            updatedAt,
+            error: message,
+          },
+        })
       }
-    }
-  }
-
-  try {
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(collectionConcurrency(concurrency), targetHosts.length)) }, () => worker()))
+    })
   } finally {
     if (!isCurrent()) {
       restoreWorkspaceInventoryStatesFromScan(scanId, previousStates)

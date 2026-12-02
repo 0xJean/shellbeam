@@ -1,6 +1,7 @@
 //! Durable host-scoped notification intent. Interrupted writes are read back,
 //! never automatically replayed. Only explicit user retry authorizes a new POST.
 use super::{host_metadata, hosts};
+use crate::storage::now_unix_ms as now;
 use crate::vault::secrets::VaultState;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -10,12 +11,6 @@ use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 fn err(_: impl std::fmt::Display) -> String {
     "HOST_RULE_STORE_FAILED".into()
-}
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

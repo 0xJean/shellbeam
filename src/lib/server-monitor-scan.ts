@@ -1,6 +1,7 @@
-import { COLLECTION_LIMITS, collectionConcurrency } from './collection-limits'
+import { COLLECTION_LIMITS } from './collection-limits'
 import { observationVaultIds, scopeObservationHosts } from './host-observation-scope'
 import { hasSshConnection, type HostProfile } from '@/lib/hosts'
+import { errorMessage, runBoundedHostPool } from './monitoring-utils'
 import { VaultUnavailableError } from '@/lib/vault'
 import {
   getServerMonitorHostKey,
@@ -38,10 +39,6 @@ interface ScanOptions {
 export interface ServerMonitorScanResult {
   scannedHosts: HostProfile[]
   skippedHosts: HostProfile[]
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export function isServerMonitorVaultUnavailableError(error: unknown) {
@@ -111,7 +108,6 @@ export async function scanServerMonitorHosts({
 
   hosts = scopeObservationHosts(hosts, vaultId).filter(hasSshConnection)
   pruneServerMonitorStates(hosts)
-  const pending = hosts.slice()
   const scannedHosts: HostProfile[] = []
   const skippedHosts: HostProfile[] = []
   const checkingAt = Date.now()
@@ -129,114 +125,102 @@ export async function scanServerMonitorHosts({
     }, {}),
   )
 
-  async function worker() {
-    while (pending.length > 0 && isCurrent()) {
-      const host = pending.shift()
-      if (!host) return
+  await runBoundedHostPool(hosts, concurrency, isCurrent, async (host) => {
+    const key = getServerMonitorHostKey(host)
+    const previous = getServerMonitorStates()[key]
+    const attemptAt = Date.now()
 
-      const key = getServerMonitorHostKey(host)
-      const previous = getServerMonitorStates()[key]
-      const attemptAt = Date.now()
-
-      try {
-        const scheduled = await probeRegistry.probe({
-          host,
-          vaultId,
-          resolveAuthSecret,
-          sections: ['metrics'],
-          providerId: 'ssh-agentless',
-          // Monitor cadence is the source of truth for its 60-second history;
-          // the registry still coalesces overlapping scans for this host.
-          force: true,
-        })
-        const probe = scheduled.snapshot
-        if (probe.health === 'unsupported') {
-          if (!isCurrent()) return
-          const latest = createServerMonitorLatest(host, 'unsupported', attemptAt, previous?.latest, {
-            snapshot: null, error: probe.errors[0]?.message ?? 'unsupported_os', probeTelemetry: probe.telemetry ?? null,
-          })
-          await saveServerMonitorResult({ latest }).catch(() => undefined)
-          mergeServerMonitorStates({ [key]: { latest, history: historyForState(previous) } })
-          scannedHosts.push(host)
-          continue
-        }
-        if (!probe.metrics || (scheduled.recovered && !vaultId)) {
-          throw new Error(probe.errors[0]?.message || 'server monitor returned no usable Linux metrics')
-        }
-        const snapshot = probe.metrics.data
+    try {
+      const scheduled = await probeRegistry.probe({
+        host,
+        vaultId,
+        resolveAuthSecret,
+        sections: ['metrics'],
+        providerId: 'ssh-agentless',
+        // Monitor cadence is the source of truth for its 60-second history;
+        // the registry still coalesces overlapping scans for this host.
+        force: true,
+      })
+      const probe = scheduled.snapshot
+      if (probe.health === 'unsupported') {
         if (!isCurrent()) return
-
-        // A durable fallback is useful for continuity, but it is not a new
-        // successful sample. Keep its sampledAt/lastSuccessAt and surface the
-        // provider error so the host card can show stale data explicitly.
-        const recovered = Boolean(scheduled.recovered)
-          || String(probe.health) === 'stale'
-          || probe.metrics.freshness.expired
-        const status = recovered ? 'stale' : 'online'
-        const lastSuccessAt = Math.max(
-          snapshot.sampledAt,
-          previous?.latest?.lastSuccessAt ?? 0,
-        ) || snapshot.sampledAt
-        const latest = createServerMonitorLatest(host, status, attemptAt, previous?.latest, {
-          snapshot,
-          lastSuccessAt,
-          probeTelemetry: probe.telemetry ?? null,
-          ...(recovered && probe.errors[0]?.message ? { error: probe.errors[0].message } : {}),
+        const latest = createServerMonitorLatest(host, 'unsupported', attemptAt, previous?.latest, {
+          snapshot: null, error: probe.errors[0]?.message ?? 'unsupported_os', probeTelemetry: probe.telemetry ?? null,
         })
-        const historyPoint: ServerMonitorHistoryPoint = {
-          hostKey: key,
-          sampledAt: snapshot.sampledAt,
-          snapshot,
-        }
-        try {
-          // Stale fallback data must not create a fresh history point. The
-          // latest row remains durable, while the previous history remains the
-          // source of truth until a real sample succeeds.
-          await saveServerMonitorResult(buildLatestPayload(latest, recovered ? undefined : historyPoint))
-        } catch (persistError) {
-          latest.error = `Saved in memory; local history failed: ${errorMessage(persistError)}`
-        }
-        mergeServerMonitorStates({
-          [key]: {
-            latest,
-            history: recovered
-              ? historyForState(previous)
-              : mergeHistory(historyForState(previous), historyPoint),
-          },
-        })
+        await saveServerMonitorResult({ latest }).catch(() => undefined)
+        mergeServerMonitorStates({ [key]: { latest, history: historyForState(previous) } })
         scannedHosts.push(host)
-      } catch (error) {
-        if (!isCurrent()) return
-
-        const status = isUnsupportedProbeError(error) ? 'unsupported' : isServerMonitorVaultUnavailableError(error)
-          ? 'paused'
-          : getServerMonitorFailureStatus(previous?.latest, Date.now())
-        const latest = createServerMonitorLatest(host, status, attemptAt, previous?.latest, {
-          error: errorMessage(error),
-          ...(status === 'unsupported' ? { snapshot: null } : {}),
-        })
-        try {
-          await saveServerMonitorResult({ latest })
-        } catch {
-          // Keep the in-memory failure state even if the local database is unavailable.
-        }
-        mergeServerMonitorStates({
-          [key]: {
-            latest,
-            history: historyForState(previous),
-          },
-        })
-        scannedHosts.push(host)
+        return
       }
-    }
-  }
+      if (!probe.metrics || (scheduled.recovered && !vaultId)) {
+        throw new Error(probe.errors[0]?.message || 'server monitor returned no usable Linux metrics')
+      }
+      const snapshot = probe.metrics.data
+      if (!isCurrent()) return
 
-  await Promise.all(
-    Array.from(
-      { length: Math.max(1, Math.min(collectionConcurrency(concurrency), hosts.length)) },
-      () => worker(),
-    ),
-  )
+      // A durable fallback is useful for continuity, but it is not a new
+      // successful sample. Keep its sampledAt/lastSuccessAt and surface the
+      // provider error so the host card can show stale data explicitly.
+      const recovered = Boolean(scheduled.recovered)
+        || String(probe.health) === 'stale'
+        || probe.metrics.freshness.expired
+      const status = recovered ? 'stale' : 'online'
+      const lastSuccessAt = Math.max(
+        snapshot.sampledAt,
+        previous?.latest?.lastSuccessAt ?? 0,
+      ) || snapshot.sampledAt
+      const latest = createServerMonitorLatest(host, status, attemptAt, previous?.latest, {
+        snapshot,
+        lastSuccessAt,
+        probeTelemetry: probe.telemetry ?? null,
+        ...(recovered && probe.errors[0]?.message ? { error: probe.errors[0].message } : {}),
+      })
+      const historyPoint: ServerMonitorHistoryPoint = {
+        hostKey: key,
+        sampledAt: snapshot.sampledAt,
+        snapshot,
+      }
+      try {
+        // Stale fallback data must not create a fresh history point. The
+        // latest row remains durable, while the previous history remains the
+        // source of truth until a real sample succeeds.
+        await saveServerMonitorResult(buildLatestPayload(latest, recovered ? undefined : historyPoint))
+      } catch (persistError) {
+        latest.error = `Saved in memory; local history failed: ${errorMessage(persistError)}`
+      }
+      mergeServerMonitorStates({
+        [key]: {
+          latest,
+          history: recovered
+            ? historyForState(previous)
+            : mergeHistory(historyForState(previous), historyPoint),
+        },
+      })
+      scannedHosts.push(host)
+    } catch (error) {
+      if (!isCurrent()) return
+
+      const status = isUnsupportedProbeError(error) ? 'unsupported' : isServerMonitorVaultUnavailableError(error)
+        ? 'paused'
+        : getServerMonitorFailureStatus(previous?.latest, Date.now())
+      const latest = createServerMonitorLatest(host, status, attemptAt, previous?.latest, {
+        error: errorMessage(error),
+        ...(status === 'unsupported' ? { snapshot: null } : {}),
+      })
+      try {
+        await saveServerMonitorResult({ latest })
+      } catch {
+        // Keep the in-memory failure state even if the local database is unavailable.
+      }
+      mergeServerMonitorStates({
+        [key]: {
+          latest,
+          history: historyForState(previous),
+        },
+      })
+      scannedHosts.push(host)
+    }
+  })
 
   if (isCurrent()) {
     const scannedKeys = new Set(scannedHosts.map(getServerMonitorHostKey))

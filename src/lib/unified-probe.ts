@@ -21,7 +21,6 @@ export function isUnsupportedProbeError(error: unknown) {
   return error instanceof UnsupportedProbeError || /unsupported_os|PROBE_UNSUPPORTED_OS/.test(error instanceof Error ? error.message : String(error))
 }
 
-export const UNIFIED_PROBE_SCHEMA_VERSION = 1
 export const UNIFIED_PROBE_OUTPUT_LIMIT = COLLECTION_LIMITS.remote.outputBytes
 export function buildUnifiedProbeCommand(section: 'metrics' | 'inventory' | 'all' = 'all') {
   if (!['metrics', 'inventory', 'all'].includes(section)) throw new Error('PROBE_SECTION_INVALID')
