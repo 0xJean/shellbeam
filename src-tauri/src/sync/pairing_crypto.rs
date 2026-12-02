@@ -219,4 +219,109 @@ mod tests {
             &confirmation_proof(&secrets, "session")
         ));
     }
+
+    mod wave4_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// RFC 7748 / Curve25519 low-order points (order 1, 2, 4, 8) that must
+        /// produce non-contributory DH outputs and be rejected unconditionally.
+        const LOW_ORDER_X25519_POINTS: [[u8; 32]; 8] = [
+            [0x00; 32],
+            [
+                0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00,
+            ],
+            [
+                0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f,
+                0xc4, 0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16,
+                0x5f, 0x49, 0xb8, 0x00,
+            ],
+            [
+                0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24, 0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83,
+                0xef, 0x5b, 0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86, 0xd8, 0x22, 0x4e, 0xdd,
+                0xd0, 0x9f, 0x11, 0x57,
+            ],
+            [
+                0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0x7f,
+            ],
+            [
+                0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0x7f,
+            ],
+            [
+                0xee, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0x7f,
+            ],
+            [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x80,
+            ],
+        ];
+
+        fn keypair_from(bytes: [u8; 32]) -> KeyPair {
+            let secret = StaticSecret::from(bytes);
+            let public = PublicKey::from(&secret).to_bytes();
+            KeyPair { secret, public }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            #[test]
+            fn rejects_all_eight_low_order_x25519_points(
+                own_bytes in any::<[u8; 32]>(),
+                point_idx in 0usize..8usize,
+            ) {
+                let own = keypair_from(own_bytes);
+                let bad_pub = LOW_ORDER_X25519_POINTS[point_idx];
+                let res = derive_secrets(
+                    &own,
+                    &bad_pub,
+                    &device("init", &own.public),
+                    &device("resp", &bad_pub),
+                );
+                let rejected = res.is_err();
+                prop_assert!(rejected);
+            }
+
+            #[test]
+            fn symmetric_key_agreement_and_transcript_binding(
+                a_bytes in any::<[u8; 32]>(),
+                b_bytes in any::<[u8; 32]>(),
+                id_a in "[a-z0-9-]{1,20}",
+                id_b in "[a-z0-9-]{1,20}",
+                name_a in "[a-zA-Z0-9 _-]{1,24}",
+                name_b in "[a-zA-Z0-9 _-]{1,24}",
+                session_a in "[a-z0-9]{1,16}",
+                session_b in "[a-z0-9]{1,16}",
+            ) {
+                let a = keypair_from(a_bytes);
+                let b = keypair_from(b_bytes);
+                let init = PairingDevice { id: &id_a, name: &name_a, public: &a.public };
+                let resp = PairingDevice { id: &id_b, name: &name_b, public: &b.public };
+
+                let left = derive_secrets(&a, &b.public, &init, &resp).unwrap();
+                let right = derive_secrets(&b, &a.public, &init, &resp).unwrap();
+                prop_assert_eq!(left.sync_key, right.sync_key);
+                prop_assert_eq!(&left.code, &right.code);
+                prop_assert_eq!(left.code.len(), 6);
+
+                let proof = confirmation_proof(&right, &session_a);
+                let valid = verify_confirmation(&left, &session_a, &proof);
+                prop_assert!(valid);
+
+                if session_a != session_b {
+                    let wrong_session = verify_confirmation(&left, &session_b, &proof);
+                    prop_assert!(!wrong_session);
+                }
+            }
+        }
+    }
 }

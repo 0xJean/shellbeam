@@ -998,4 +998,227 @@ mod tests {
             running.job_id
         );
     }
+
+    mod wave4_state_machine {
+        use super::*;
+        use proptest::prelude::*;
+        use proptest_state_machine::{prop_state_machine, ReferenceStateMachine, StateMachineTest};
+
+        #[derive(Clone, Debug)]
+        enum Transition {
+            UpsertValid(u32),
+            UpsertStale(i64, u32),
+            MutateAlertValid(&'static str),
+            MutateAlertStale(&'static str, i64),
+        }
+
+        #[derive(Clone, Debug)]
+        struct RefState {
+            revision: i64,
+            alert_status: &'static str,
+        }
+
+        impl ReferenceStateMachine for RefState {
+            type State = Self;
+            type Transition = Transition;
+
+            fn init_state() -> BoxedStrategy<Self::State> {
+                Just(RefState {
+                    revision: 0,
+                    alert_status: "none",
+                })
+                .boxed()
+            }
+
+            fn transitions(state: &Self::State) -> BoxedStrategy<Self::Transition> {
+                let rev = state.revision;
+                let stale_rev = if rev == 0 { 1 } else { rev - 1 };
+                if state.alert_status == "none" {
+                    prop_oneof![
+                        3 => (1u32..500u32).prop_map(Transition::UpsertValid),
+                        1 => (1u32..500u32).prop_map(move |v| Transition::UpsertStale(stale_rev, v)),
+                    ]
+                    .boxed()
+                } else {
+                    prop_oneof![
+                        2 => (1u32..500u32).prop_map(Transition::UpsertValid),
+                        1 => (1u32..500u32).prop_map(move |v| Transition::UpsertStale(stale_rev, v)),
+                        2 => prop_oneof![Just("acknowledge"), Just("close")]
+                            .prop_map(Transition::MutateAlertValid),
+                        1 => prop_oneof![Just("acknowledge"), Just("close")]
+                            .prop_map(move |a| Transition::MutateAlertStale(a, stale_rev)),
+                    ]
+                    .boxed()
+                }
+            }
+
+            fn preconditions(state: &Self::State, transition: &Self::Transition) -> bool {
+                match transition {
+                    Transition::UpsertValid(_) => true,
+                    Transition::UpsertStale(bad_rev, _) => *bad_rev != state.revision,
+                    Transition::MutateAlertValid(_) => state.alert_status != "none",
+                    Transition::MutateAlertStale(_, bad_rev) => {
+                        state.alert_status != "none" && *bad_rev != state.revision
+                    }
+                }
+            }
+
+            fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
+                match transition {
+                    Transition::UpsertValid(_) => {
+                        state.revision += 1;
+                        state.alert_status = "active";
+                    }
+                    Transition::UpsertStale(_, _) | Transition::MutateAlertStale(_, _) => {}
+                    Transition::MutateAlertValid(action) => {
+                        if state.alert_status != "none" {
+                            state.revision += 1;
+                            if *action == "acknowledge" {
+                                if state.alert_status == "active" {
+                                    state.alert_status = "acknowledged";
+                                }
+                            } else {
+                                state.alert_status = "closed";
+                            }
+                        }
+                    }
+                }
+                state
+            }
+        }
+
+        struct LocalOpsSut {
+            db: Connection,
+            seq: i64,
+        }
+
+        fn alert_state_payload(tick: u32) -> Value {
+            json!({
+                "version": 1,
+                "alerts": [{
+                    "ruleId": "rule-cpu",
+                    "hostId": "host-1",
+                    "name": "High CPU",
+                    "severity": "critical",
+                    "status": "active",
+                    "metric": "cpu",
+                    "value": tick as f64,
+                    "openedAt": 1000,
+                    "updatedAt": 1000 + tick as i64
+                }],
+                "evaluations": [],
+                "audit": []
+            })
+        }
+
+        impl StateMachineTest for LocalOpsSut {
+            type SystemUnderTest = Self;
+            type Reference = RefState;
+
+            fn init_test(
+                _ref_state: &<Self::Reference as ReferenceStateMachine>::State,
+            ) -> Self::SystemUnderTest {
+                let db = Connection::open_in_memory().unwrap();
+                initialize(&db).unwrap();
+                LocalOpsSut { db, seq: 1 }
+            }
+
+            fn apply(
+                mut state: Self::SystemUnderTest,
+                ref_state: &<Self::Reference as ReferenceStateMachine>::State,
+                transition: <Self::Reference as ReferenceStateMachine>::Transition,
+            ) -> Self::SystemUnderTest {
+                state.seq += 1;
+                match transition {
+                    Transition::UpsertValid(tick) => {
+                        let expected = ref_state.revision - 1;
+                        let doc = upsert(
+                            &mut state.db,
+                            &LocalOpsUpsert {
+                                vault_id: "vault-1".into(),
+                                host_id: "host-1".into(),
+                                kind: "alert-state".into(),
+                                payload: alert_state_payload(tick),
+                                expected_revision: expected,
+                            },
+                        )
+                        .expect("valid expected_revision must advance revision by +1");
+                        assert_eq!(doc.revision, ref_state.revision);
+                    }
+                    Transition::UpsertStale(bad_rev, tick) => {
+                        let err = upsert(
+                            &mut state.db,
+                            &LocalOpsUpsert {
+                                vault_id: "vault-1".into(),
+                                host_id: "host-1".into(),
+                                kind: "alert-state".into(),
+                                payload: alert_state_payload(tick),
+                                expected_revision: bad_rev,
+                            },
+                        )
+                        .unwrap_err();
+                        assert!(err.contains("REVISION_CONFLICT"));
+                    }
+                    Transition::MutateAlertValid(action) => {
+                        let expected = ref_state.revision - 1;
+                        let doc = mutate_alert_on(
+                            &mut state.db,
+                            &LocalOpsAlertAction {
+                                vault_id: "vault-1".into(),
+                                host_id: "host-1".into(),
+                                rule_id: "rule-cpu".into(),
+                                action: action.into(),
+                                operation_job_id: format!("job-{}", state.seq),
+                            },
+                            Some(expected),
+                            "tester",
+                            2000 + state.seq,
+                        )
+                        .expect("valid alert action must advance revision by +1");
+                        assert_eq!(doc.revision, ref_state.revision);
+                        assert_eq!(doc.payload["alerts"][0]["status"], ref_state.alert_status);
+                    }
+                    Transition::MutateAlertStale(action, bad_rev) => {
+                        let err = mutate_alert_on(
+                            &mut state.db,
+                            &LocalOpsAlertAction {
+                                vault_id: "vault-1".into(),
+                                host_id: "host-1".into(),
+                                rule_id: "rule-cpu".into(),
+                                action: action.into(),
+                                operation_job_id: format!("job-{}", state.seq),
+                            },
+                            Some(bad_rev),
+                            "tester",
+                            2000 + state.seq,
+                        )
+                        .unwrap_err();
+                        assert!(err.contains("REVISION_CONFLICT"));
+                    }
+                }
+                state
+            }
+
+            fn check_invariants(
+                state: &Self::SystemUnderTest,
+                ref_state: &<Self::Reference as ReferenceStateMachine>::State,
+            ) {
+                let stored = read(&state.db, "vault-1", "host-1", "alert-state").unwrap();
+                if ref_state.revision == 0 {
+                    assert!(stored.is_none());
+                } else {
+                    let doc = stored.expect("document must exist once created");
+                    assert_eq!(doc.revision, ref_state.revision);
+                    assert_eq!(doc.payload["alerts"][0]["status"], ref_state.alert_status);
+                }
+            }
+        }
+
+        prop_state_machine! {
+            #![proptest_config(ProptestConfig::with_cases(48))]
+
+            #[test]
+            fn local_ops_cas_state_machine_matches_reference(sequential 1..20 => LocalOpsSut);
+        }
+    }
 }

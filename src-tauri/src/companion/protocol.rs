@@ -259,4 +259,71 @@ mod tests {
             .unwrap();
         assert!(wrong_server.rx.decrypt_frame(&wire).is_err());
     }
+
+    mod wave4_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn frame_strategy() -> impl Strategy<Value = BridgeFrame> {
+            prop_oneof![
+                any::<i64>().prop_map(|ts| BridgeFrame::Ping { ts }),
+                any::<i64>().prop_map(|ts| BridgeFrame::Pong { ts }),
+                "[a-z0-9_-]{1,24}".prop_map(|id| BridgeFrame::Cancel { id }),
+                ("[a-z0-9._-]{1,24}", "[a-zA-Z0-9 _-]{0,40}").prop_map(|(topic, msg)| {
+                    BridgeFrame::Event {
+                        topic,
+                        payload: serde_json::json!({ "msg": msg }),
+                    }
+                }),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            #[test]
+            fn directional_cipher_roundtrips_and_rejects_replay_reflection_reorder_and_tamper(
+                key in any::<[u8; 32]>(),
+                challenge in "[a-zA-Z0-9_-]{4,24}",
+                nonce in "[a-zA-Z0-9_-]{4,24}",
+                frames in prop::collection::vec(frame_strategy(), 2..8),
+            ) {
+                let mut client = derive_session_ciphers(&key, &challenge, &nonce, Role::Client).unwrap();
+                let mut server = derive_session_ciphers(&key, &challenge, &nonce, Role::Server).unwrap();
+
+                let mut wires = Vec::with_capacity(frames.len());
+                for frame in &frames {
+                    wires.push(client.tx.encrypt_frame(frame).unwrap());
+                }
+
+                // Reflection back to sender must always fail.
+                let reflected = client.rx.decrypt_frame(&wires[0]).is_err();
+                prop_assert!(reflected);
+
+                // Out-of-order frame (skipping seq 0 -> seq 1) must fail without advancing server seq.
+                let reordered = server.rx.decrypt_frame(&wires[1]).is_err();
+                prop_assert!(reordered);
+
+                // Tampered ciphertext on seq 0 must fail without advancing server seq.
+                let mut bad = wires[0].clone().into_bytes();
+                let mid = bad.len() / 2;
+                bad[mid] = if bad[mid] == b'A' { b'B' } else { b'A' };
+                let bad_str = String::from_utf8(bad).unwrap();
+                let tampered = server.rx.decrypt_frame(&bad_str).is_err();
+                prop_assert!(tampered);
+
+                // All legitimate frames decrypt cleanly in strict order.
+                for wire in &wires {
+                    let ok = server.rx.decrypt_frame(wire).is_ok();
+                    prop_assert!(ok);
+                }
+
+                // Replaying any previously seen frame must fail.
+                for wire in &wires {
+                    let replayed = server.rx.decrypt_frame(wire).is_err();
+                    prop_assert!(replayed);
+                }
+            }
+        }
+    }
 }

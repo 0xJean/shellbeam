@@ -323,4 +323,101 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+
+    mod wave4_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn conn_strategy(id: &'static str) -> impl Strategy<Value = ConnectionProfile> {
+            (
+                "[a-zA-Z0-9]{1,12}",
+                "[a-z0-9]{1,12}\\.example\\.com",
+                1u16..65535u16,
+                "[a-z][a-z0-9_-]{0,12}",
+                prop_oneof!["password", "privateKey", "agent"],
+                prop::option::of("[a-z0-9_-]{1,16}"),
+            )
+                .prop_map(
+                    move |(label, address, port, username, auth_type, key_ref)| ConnectionProfile {
+                        id: id.into(),
+                        label: format!("  {label}  "),
+                        address: format!(" {address} "),
+                        port,
+                        username: format!(" {username} "),
+                        auth_type: auth_type.to_string(),
+                        secret_key_ref: None,
+                        password_key_ref: (auth_type == "password")
+                            .then(|| key_ref.clone().unwrap_or_else(|| "pw-ref".into())),
+                        private_key_ref: (auth_type == "privateKey")
+                            .then(|| key_ref.unwrap_or_else(|| "key-ref".into())),
+                        jump_host_id: None,
+                        jump_host: None,
+                        jump_port: None,
+                        jump_user: None,
+                    },
+                )
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(96))]
+
+            #[test]
+            fn normalize_is_idempotent_and_projects_default_connection_strictly(
+                c1 in conn_strategy("c1"),
+                c2 in conn_strategy("c2"),
+                pick_second in any::<bool>(),
+            ) {
+                let default_id = if pick_second { "c2" } else { "c1" };
+                let mut host = HostProfile {
+                    id: "host-prop".into(),
+                    name: "Prop Server".into(),
+                    address: "stale.invalid".into(),
+                    port: 1,
+                    username: "stale".into(),
+                    group: String::new(),
+                    auth_type: "password".into(),
+                    secret_key_ref: None,
+                    password_key_ref: None,
+                    private_key_ref: None,
+                    tags: vec![],
+                    jump_host_id: None,
+                    jump_host: None,
+                    jump_port: None,
+                    jump_user: None,
+                    connections: Some(vec![c1, c2]),
+                    default_connection_id: Some(default_id.into()),
+                    monitoring_mode: None,
+                    billing: None,
+                    created_at: 1,
+                    updated_at: 1,
+                };
+                normalize(&mut host).unwrap();
+                let once = host.clone();
+                normalize(&mut host).unwrap();
+                prop_assert_eq!(&host.address, &once.address);
+                prop_assert_eq!(host.port, once.port);
+                prop_assert_eq!(&host.username, &once.username);
+                prop_assert_eq!(&host.auth_type, &once.auth_type);
+                prop_assert_eq!(&host.connections, &once.connections);
+
+                let active = host
+                    .connections
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c.id == default_id)
+                    .unwrap();
+                prop_assert_eq!(&host.address, &active.address);
+                prop_assert_eq!(host.port, active.port);
+                prop_assert_eq!(&host.username, &active.username);
+                prop_assert_eq!(&host.auth_type, &active.auth_type);
+
+                // Mutating port on the projected host must strictly change connection_key.
+                let original_key = connection_key(&host);
+                let mut mutated = host.clone();
+                mutated.port = if host.port == 65535 { 22 } else { host.port + 1 };
+                prop_assert_ne!(original_key, connection_key(&mutated));
+            }
+        }
+    }
 }

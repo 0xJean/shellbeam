@@ -1773,4 +1773,116 @@ mod tests {
         state.broadcast_status("sess-1", "closed(0)");
         assert!(rx.try_recv().is_err());
     }
+
+    mod wave4_proptests {
+        use super::*;
+        use proptest::prelude::*;
+        use std::io;
+
+        #[derive(Debug, Clone)]
+        enum WriteEvent {
+            Partial(usize),
+            WindowFull,
+            WouldBlock,
+            Interrupted,
+        }
+
+        struct ScriptedWriter {
+            events: VecDeque<WriteEvent>,
+            written: Vec<u8>,
+        }
+
+        impl Write for ScriptedWriter {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                match self.events.pop_front() {
+                    Some(WriteEvent::WindowFull) => Ok(0),
+                    Some(WriteEvent::WouldBlock) => {
+                        Err(io::Error::new(ErrorKind::WouldBlock, "eagain"))
+                    }
+                    Some(WriteEvent::Interrupted) => {
+                        Err(io::Error::new(ErrorKind::Interrupted, "eintr"))
+                    }
+                    Some(WriteEvent::Partial(n)) => {
+                        let take = n.max(1).min(buf.len());
+                        self.written.extend_from_slice(&buf[..take]);
+                        Ok(take)
+                    }
+                    None => {
+                        self.written.extend_from_slice(buf);
+                        Ok(buf.len())
+                    }
+                }
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn event_strategy() -> impl Strategy<Value = WriteEvent> {
+            prop_oneof![
+                3 => (1usize..64usize).prop_map(WriteEvent::Partial),
+                1 => Just(WriteEvent::WindowFull),
+                1 => Just(WriteEvent::WouldBlock),
+                1 => Just(WriteEvent::Interrupted),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(96))]
+
+            #[test]
+            fn pump_nonblocking_write_delivers_all_bytes_in_exact_order(
+                payload in prop::collection::vec(any::<u8>(), 0..512),
+                events in prop::collection::vec(event_strategy(), 0..64),
+                slice_cap in 1usize..128usize,
+            ) {
+                let mut pending: VecDeque<u8> = payload.iter().copied().collect();
+                let mut writer = ScriptedWriter {
+                    events: events.into(),
+                    written: Vec::new(),
+                };
+                for _ in 0..512 {
+                    if pending.is_empty() {
+                        break;
+                    }
+                    let progress = pump_nonblocking_write(&mut writer, &mut pending, slice_cap);
+                    let not_fatal = progress.outcome != WriteOutcome::Fatal;
+                    prop_assert!(not_fatal);
+                }
+                prop_assert!(pending.is_empty());
+                prop_assert_eq!(writer.written, payload);
+            }
+
+            #[test]
+            fn resize_queue_always_converges_to_latest_nonzero_dimensions(
+                sizes in prop::collection::vec((1u32..400u32, 1u32..200u32), 1..20),
+                would_block_mask in prop::collection::vec(any::<bool>(), 0..40),
+            ) {
+                let mut queue = ResizeQueue::default();
+                let mut applied: Vec<(u32, u32)> = Vec::new();
+                let mut block_iter = would_block_mask.into_iter();
+                for &(c, r) in &sizes {
+                    queue.enqueue(c, r);
+                    let _ = queue.pump(|cols, rows| {
+                        if block_iter.next().unwrap_or(false) {
+                            NonBlockingOp::WouldBlock
+                        } else {
+                            applied.push((cols, rows));
+                            NonBlockingOp::Ok(())
+                        }
+                    });
+                }
+                for _ in 0..8 {
+                    let _ = queue.pump(|cols, rows| {
+                        applied.push((cols, rows));
+                        NonBlockingOp::Ok(())
+                    });
+                }
+                let expected = *sizes.last().unwrap();
+                prop_assert_eq!(applied.last().copied(), Some(expected));
+                prop_assert!(!queue.is_in_flight());
+            }
+        }
+    }
 }
