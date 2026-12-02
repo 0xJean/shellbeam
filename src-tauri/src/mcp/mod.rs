@@ -1158,146 +1158,173 @@ impl McpVaultBatch {
             .map(|records| {
                 records
                     .iter()
-                    .map(|record| {
-                        let mut snapshot = record.snapshot.clone();
-                        let expired =
-                            freshness::refresh_snapshot(&mut snapshot, record.expires_at, self.now);
-                        let recovery_state = probe_recovery_state(&snapshot, expired);
-                        json!({
-                            "integrationId": record.integration_id,
-                            "nodeId": record.node_id,
-                            "hostId": record.host_id,
-                            "sampledAt": record.sampled_at,
-                            "receivedAt": record.received_at,
-                            "expiresAt": freshness::primary_deadline(&snapshot),
-                            "expired": expired,
-                            "expiryReason": freshness::expiry_reason(expired),
-                            "recoveryState": recovery_state,
-                            "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
-                            "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
-                            "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
-                            "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
-                            "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
-                            "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
-                            "alerts": snapshot.get("alerts").cloned().unwrap_or(Value::Null),
-                            "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
-                        })
-                    })
-                    .collect::<Vec<_>>()
+                    .map(|record| project_komari_snapshot(record, self.now))
+                    .collect()
             })
             .unwrap_or_default();
-
         let probe_snapshots = self
             .probe_snapshots_by_host
             .get(&host.id)
             .map(|records| {
                 records
                     .iter()
-                    .map(|record| {
-                        let mut snapshot = record.snapshot.clone();
-                        let expired =
-                            freshness::refresh_snapshot(&mut snapshot, record.expires_at, self.now);
-                        let recovery_state = probe_recovery_state(&snapshot, expired);
-                        json!({
-                            "vaultId": record.vault_id,
-                            "providerKind": record.provider_kind,
-                            "providerId": record.provider_id,
-                            "hostId": record.host_id,
-                            "sampledAt": record.sampled_at,
-                            "receivedAt": record.received_at,
-                            "expiresAt": freshness::primary_deadline(&snapshot),
-                            "expired": expired,
-                            "expiryReason": freshness::expiry_reason(expired),
-                            "recoveryState": recovery_state,
-                            "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
-                            "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
-                            "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
-                            "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
-                            "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
-                            "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
-                            "inventory": snapshot.get("inventory").cloned().unwrap_or(Value::Null),
-                            "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
-                        })
-                    })
-                    .collect::<Vec<_>>()
+                    .map(|record| project_probe_snapshot(record, self.now))
+                    .collect()
             })
             .unwrap_or_default();
-
         let mappings = self
             .komari_mappings_by_host
             .get(&host.id)
-            .map(|rows| {
-                rows.iter()
-                    .map(|mapping| {
-                        json!({
-                            "integrationId": mapping.integration_id,
-                            "hostId": mapping.host_id,
-                            "nodeId": mapping.node_id,
-                            "source": mapping.source,
-                            "confidence": mapping.confidence,
-                            "updatedAt": mapping.updated_at,
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            })
+            .map(|rows| rows.iter().map(project_komari_mapping).collect())
             .unwrap_or_default();
-
-        let mapped_nodes = mappings
-            .iter()
-            .filter_map(|mapping| mapping["nodeId"].as_str().map(str::to_owned))
-            .collect::<HashSet<_>>();
-
-        let sync = self
-            .komari_sync_states
-            .iter()
-            .map(|state| {
-                let stale = self.now.saturating_sub(state.last_synced_at) > state.ttl_ms.max(0);
-                let alert_state = state
-                    .alert_summary
-                    .clone()
-                    .map(|summary| scoped_komari_alert_state(summary, &host.id, &mapped_nodes))
-                    .unwrap_or(Value::Null);
-                json!({
-                    "integrationId": state.integration_id,
-                    "lastSyncedAt": state.last_synced_at,
-                    "ttlMs": state.ttl_ms,
-                    "updatedAt": state.updated_at,
-                    "stale": stale,
-                    "alertState": alert_state,
-                })
-            })
-            .collect::<Vec<_>>();
-
-        let probe = store::read_probe(app, &client.vault_id, &host.id, &policy::identity(host))?
-            .unwrap_or(Value::Null);
         let agents = self
             .agents_by_host
             .get(&host.id)
             .cloned()
             .unwrap_or_default();
-
-        Ok(json!({
-            "integrations": self
-                .enabled_integrations
-                .iter()
-                .map(|integration| json!({
-                    "id": integration.id,
-                    "name": integration.name,
-                    "enabled": integration.enabled,
-                    "updatedAt": integration.updated_at,
-                }))
-                .collect::<Vec<_>>(),
-            "snapshots": snapshots,
-            "probeSnapshots": probe_snapshots,
-            "mappings": mappings,
-            "sync": sync,
-            "probe": {
-                "latestMcpProbe": probe,
-                "shellbeamAgents": agents,
-            },
-            "observedAt": self.now,
-        }))
+        assemble_komari_probe_state(
+            app,
+            client,
+            host,
+            &self.enabled_integrations,
+            snapshots,
+            probe_snapshots,
+            mappings,
+            &self.komari_sync_states,
+            agents,
+            self.now,
+        )
     }
+}
+
+fn project_snapshot_fields(
+    snapshot: &mut Value,
+    expires_at: i64,
+    now: i64,
+    extra_field: (&str, &str),
+) -> (Value, bool, &'static str) {
+    let expired = freshness::refresh_snapshot(snapshot, expires_at, now);
+    let recovery_state = probe_recovery_state(snapshot, expired);
+    let (extra_key, snapshot_key) = extra_field;
+    let body = json!({
+        "expiresAt": freshness::primary_deadline(snapshot),
+        "expired": expired,
+        "expiryReason": freshness::expiry_reason(expired),
+        "recoveryState": recovery_state,
+        "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
+        "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
+        "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
+        "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
+        "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
+        "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
+        extra_key: snapshot.get(snapshot_key).cloned().unwrap_or(Value::Null),
+        "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
+    });
+    (body, expired, recovery_state)
+}
+
+fn project_komari_snapshot(record: &komari_persistence::KomariSnapshot, now: i64) -> Value {
+    let mut snapshot = record.snapshot.clone();
+    let (mut obj, _, _) =
+        project_snapshot_fields(&mut snapshot, record.expires_at, now, ("alerts", "alerts"));
+    if let Some(map) = obj.as_object_mut() {
+        map.insert("integrationId".into(), json!(record.integration_id));
+        map.insert("nodeId".into(), json!(record.node_id));
+        map.insert("hostId".into(), json!(record.host_id));
+        map.insert("sampledAt".into(), json!(record.sampled_at));
+        map.insert("receivedAt".into(), json!(record.received_at));
+    }
+    obj
+}
+
+fn project_probe_snapshot(record: &probe_persistence::ProbeSnapshotRecord, now: i64) -> Value {
+    let mut snapshot = record.snapshot.clone();
+    let (mut obj, _, _) = project_snapshot_fields(
+        &mut snapshot,
+        record.expires_at,
+        now,
+        ("inventory", "inventory"),
+    );
+    if let Some(map) = obj.as_object_mut() {
+        map.insert("vaultId".into(), json!(record.vault_id));
+        map.insert("providerKind".into(), json!(record.provider_kind));
+        map.insert("providerId".into(), json!(record.provider_id));
+        map.insert("hostId".into(), json!(record.host_id));
+        map.insert("sampledAt".into(), json!(record.sampled_at));
+        map.insert("receivedAt".into(), json!(record.received_at));
+    }
+    obj
+}
+
+fn project_komari_mapping(mapping: &komari_persistence::KomariMapping) -> Value {
+    json!({
+        "integrationId": mapping.integration_id,
+        "hostId": mapping.host_id,
+        "nodeId": mapping.node_id,
+        "source": mapping.source,
+        "confidence": mapping.confidence,
+        "updatedAt": mapping.updated_at,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_komari_probe_state(
+    app: &tauri::AppHandle,
+    client: &Client,
+    host: &HostProfile,
+    enabled_integrations: &[komari::KomariIntegration],
+    snapshots: Vec<Value>,
+    probe_snapshots: Vec<Value>,
+    mappings: Vec<Value>,
+    sync_states: &[komari_persistence::KomariSyncState],
+    agents: Vec<shellbeam_agent::ShellbeamAgentRecord>,
+    now: i64,
+) -> Result<Value, String> {
+    let mapped_nodes = mappings
+        .iter()
+        .filter_map(|mapping| mapping["nodeId"].as_str().map(str::to_owned))
+        .collect::<HashSet<_>>();
+    let sync = sync_states
+        .iter()
+        .map(|state| {
+            let stale = now.saturating_sub(state.last_synced_at) > state.ttl_ms.max(0);
+            let alert_state = state
+                .alert_summary
+                .clone()
+                .map(|summary| scoped_komari_alert_state(summary, &host.id, &mapped_nodes))
+                .unwrap_or(Value::Null);
+            json!({
+                "integrationId": state.integration_id,
+                "lastSyncedAt": state.last_synced_at,
+                "ttlMs": state.ttl_ms,
+                "updatedAt": state.updated_at,
+                "stale": stale,
+                "alertState": alert_state,
+            })
+        })
+        .collect::<Vec<_>>();
+    let probe = store::read_probe(app, &client.vault_id, &host.id, &policy::identity(host))?
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "integrations": enabled_integrations
+            .iter()
+            .map(|integration| json!({
+                "id": integration.id,
+                "name": integration.name,
+                "enabled": integration.enabled,
+                "updatedAt": integration.updated_at,
+            }))
+            .collect::<Vec<_>>(),
+        "snapshots": snapshots,
+        "probeSnapshots": probe_snapshots,
+        "mappings": mappings,
+        "sync": sync,
+        "probe": {
+            "latestMcpProbe": probe,
+            "shellbeamAgents": agents,
+        },
+        "observedAt": now,
+    }))
 }
 
 fn latest(app: &tauri::AppHandle, client: &Client, host: &HostProfile) -> Result<Value, String> {
@@ -1382,12 +1409,16 @@ fn komari_probe_state(
     client: &Client,
     host: &HostProfile,
 ) -> Result<Value, String> {
-    let integrations = komari::list_komari_integrations(app.clone(), client.vault_id.clone())?;
-    let integration_ids = integrations
+    let now = now_unix_ms();
+    let enabled_integrations: Vec<_> =
+        komari::list_komari_integrations(app.clone(), client.vault_id.clone())?
+            .into_iter()
+            .filter(|integration| integration.enabled)
+            .collect();
+    let integration_ids: HashSet<_> = enabled_integrations
         .iter()
-        .filter(|integration| integration.enabled)
         .map(|integration| integration.id.clone())
-        .collect::<HashSet<_>>();
+        .collect();
     let snapshots = komari_persistence::list_komari_snapshots(app.clone(), None)?
         .into_iter()
         .filter(|snapshot| {
@@ -1400,32 +1431,8 @@ fn komari_probe_state(
                     &snapshot.host_id,
                 )
         })
-        .map(|record| {
-            let mut snapshot = record.snapshot;
-            let expired =
-                freshness::refresh_snapshot(&mut snapshot, record.expires_at, now_unix_ms());
-            let recovery_state = probe_recovery_state(&snapshot, expired);
-            json!({
-                "integrationId": record.integration_id,
-                "nodeId": record.node_id,
-                "hostId": record.host_id,
-                "sampledAt": record.sampled_at,
-                "receivedAt": record.received_at,
-                "expiresAt": freshness::primary_deadline(&snapshot),
-                "expired": expired,
-                "expiryReason": freshness::expiry_reason(expired),
-                "recoveryState": recovery_state,
-                "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
-                "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
-                "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
-                "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
-                "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
-                "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
-                "alerts": snapshot.get("alerts").cloned().unwrap_or(Value::Null),
-                "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect::<Vec<_>>();
+        .map(|record| project_komari_snapshot(&record, now))
+        .collect();
     let probe_snapshots = probe_persistence::list_probe_snapshots(
         app.clone(),
         Some(probe_persistence::ProbeSnapshotQuery {
@@ -1444,104 +1451,40 @@ fn komari_probe_state(
             &record.host_id,
         )
     })
-    .map(|record| {
-        let mut snapshot = record.snapshot;
-        let expired = freshness::refresh_snapshot(&mut snapshot, record.expires_at, now_unix_ms());
-        let recovery_state = probe_recovery_state(&snapshot, expired);
-        json!({
-            "vaultId": record.vault_id,
-            "providerKind": record.provider_kind,
-            "providerId": record.provider_id,
-            "hostId": record.host_id,
-            "sampledAt": record.sampled_at,
-            "receivedAt": record.received_at,
-            "expiresAt": freshness::primary_deadline(&snapshot),
-            "expired": expired,
-            "expiryReason": freshness::expiry_reason(expired),
-            "recoveryState": recovery_state,
-            "recoveryAvailable": matches!(recovery_state, "stale" | "unknown" | "failed"),
-            "health": snapshot.get("health").cloned().unwrap_or(Value::Null),
-            "provider": snapshot.get("provider").cloned().unwrap_or(Value::Null),
-            "transport": snapshot.get("transport").cloned().unwrap_or(Value::Null),
-            "telemetry": snapshot.get("telemetry").cloned().unwrap_or(Value::Null),
-            "metrics": snapshot.get("metrics").cloned().unwrap_or(Value::Null),
-            "inventory": snapshot.get("inventory").cloned().unwrap_or(Value::Null),
-            "errors": snapshot.get("errors").cloned().unwrap_or(Value::Null),
-        })
-    })
-    .collect::<Vec<_>>();
+    .map(|record| project_probe_snapshot(&record, now))
+    .collect();
     let mappings = komari_persistence::list_komari_mappings(app.clone(), None)?
         .into_iter()
         .filter(|mapping| {
             mapping.host_id == host.id && integration_ids.contains(&mapping.integration_id)
         })
-        .map(|mapping| {
-            json!({
-                "integrationId": mapping.integration_id,
-                "hostId": mapping.host_id,
-                "nodeId": mapping.node_id,
-                "source": mapping.source,
-                "confidence": mapping.confidence,
-                "updatedAt": mapping.updated_at,
-            })
-        })
-        .collect::<Vec<_>>();
-    let mapped_nodes = mappings
-        .iter()
-        .filter_map(|mapping| mapping["nodeId"].as_str().map(str::to_owned))
-        .collect::<HashSet<_>>();
-    let mut sync = Vec::new();
-    for integration in integrations
-        .iter()
-        .filter(|integration| integration.enabled)
-    {
-        let Some(state) =
+        .map(|mapping| project_komari_mapping(&mapping))
+        .collect();
+    let mut sync_states = Vec::new();
+    for integration in &enabled_integrations {
+        if let Some(state) =
             komari_persistence::get_komari_sync_state(app.clone(), integration.id.clone())?
-        else {
-            continue;
-        };
-        let stale = now_unix_ms().saturating_sub(state.last_synced_at) > state.ttl_ms.max(0);
-        let alert_state = state
-            .alert_summary
-            .map(|summary| scoped_komari_alert_state(summary, &host.id, &mapped_nodes))
-            .unwrap_or(Value::Null);
-        sync.push(json!({
-            "integrationId": state.integration_id,
-            "lastSyncedAt": state.last_synced_at,
-            "ttlMs": state.ttl_ms,
-            "updatedAt": state.updated_at,
-            "stale": stale,
-            "alertState": alert_state,
-        }));
+        {
+            sync_states.push(state);
+        }
     }
-    let probe = store::read_probe(app, &client.vault_id, &host.id, &policy::identity(host))?
-        .unwrap_or(Value::Null);
     let agents = shellbeam_agent::list_shellbeam_agents(
         app.clone(),
         Some(client.vault_id.clone()),
         Some(host.id.clone()),
     )?;
-    Ok(json!({
-        "integrations": integrations
-            .iter()
-            .filter(|integration| integration.enabled)
-            .map(|integration| json!({
-                "id": integration.id,
-                "name": integration.name,
-                "enabled": integration.enabled,
-                "updatedAt": integration.updated_at,
-            }))
-            .collect::<Vec<_>>(),
-        "snapshots": snapshots,
-        "probeSnapshots": probe_snapshots,
-        "mappings": mappings,
-        "sync": sync,
-        "probe": {
-            "latestMcpProbe": probe,
-            "shellbeamAgents": agents,
-        },
-        "observedAt": now_unix_ms(),
-    }))
+    assemble_komari_probe_state(
+        app,
+        client,
+        host,
+        &enabled_integrations,
+        snapshots,
+        probe_snapshots,
+        mappings,
+        &sync_states,
+        agents,
+        now,
+    )
 }
 
 fn scoped_komari_alert_state(
@@ -2354,6 +2297,26 @@ fn workspace_snapshot(
 /// Execute a local Komari alert lifecycle action as a synchronous OperationJob.
 /// It deliberately does not enter the remote-operation capacity pool or require
 /// an unlocked Vault: only the already persisted alert summary is changed.
+fn op_job_update(
+    job_id: impl Into<String>,
+    status: &str,
+    result_summary: Option<String>,
+    error_code: Option<&str>,
+    error_summary: Option<String>,
+    actor: &str,
+) -> operation_jobs::UpdateOperationJobRequest {
+    operation_jobs::UpdateOperationJobRequest {
+        job_id: job_id.into(),
+        status: status.into(),
+        confirmation_status: None,
+        confirmed_by: None,
+        result_summary,
+        error_code: error_code.map(str::to_owned),
+        error_summary,
+        actor: Some(actor.to_owned()),
+    }
+}
+
 fn submit_local_alert_action(
     app: &tauri::AppHandle,
     client: &Client,
@@ -2432,46 +2395,32 @@ fn submit_local_alert_action(
         log::error!("MCP local alert audit persistence failed: {error}");
         let _ = operation_jobs::operation_job_update(
             app.clone(),
-            operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id,
-                status: "failed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: None,
-                error_code: Some("mcp_access_audit_failed".into()),
-                error_summary: Some("Could not persist the MCP access audit record".into()),
-                actor: Some(actor),
-            },
+            op_job_update(
+                operation_job.job_id,
+                "failed",
+                None,
+                Some("mcp_access_audit_failed"),
+                Some("Could not persist the MCP access audit record".into()),
+                &actor,
+            ),
         );
         return Err("MCP_AUDIT_FAILED".into());
     }
-    let running = operation_jobs::operation_job_update(
+    if let Err(error) = operation_jobs::operation_job_update(
         app.clone(),
-        operation_jobs::UpdateOperationJobRequest {
-            job_id: operation_job.job_id.clone(),
-            status: "running".into(),
-            confirmation_status: None,
-            confirmed_by: None,
-            result_summary: None,
-            error_code: None,
-            error_summary: None,
-            actor: Some(actor.clone()),
-        },
-    );
-    if let Err(error) = running {
+        op_job_update(&operation_job.job_id, "running", None, None, None, &actor),
+    ) {
         log::error!("MCP local alert operation start failed: {error}");
         let _ = operation_jobs::operation_job_update(
             app.clone(),
-            operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id,
-                status: "failed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: None,
-                error_code: Some("mcp_operation_start_failed".into()),
-                error_summary: Some("Could not mark the local alert action as running".into()),
-                actor: Some(actor),
-            },
+            op_job_update(
+                operation_job.job_id,
+                "failed",
+                None,
+                Some("mcp_operation_start_failed"),
+                Some("Could not mark the local alert action as running".into()),
+                &actor,
+            ),
         );
         return Err("MCP_OPERATION_START_FAILED".into());
     }
@@ -2489,16 +2438,14 @@ fn submit_local_alert_action(
     match result {
         Ok(mut result) => {
             let summary = format!("alertId={} action={} local-only=true", alert_id, action);
-            let update = operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id.clone(),
-                status: "completed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: Some(summary),
-                error_code: None,
-                error_summary: None,
-                actor: Some(actor.clone()),
-            };
+            let update = op_job_update(
+                &operation_job.job_id,
+                "completed",
+                Some(summary),
+                None,
+                None,
+                &actor,
+            );
             let completed = match operation_jobs::operation_job_update(app.clone(), update.clone())
                 .or_else(|error| {
                     log::error!("MCP local alert completion audit failed: {error}; retrying once");
@@ -2509,19 +2456,17 @@ fn submit_local_alert_action(
                     log::error!("MCP local alert completion audit retry failed: {error}");
                     let _ = operation_jobs::operation_job_update(
                         app.clone(),
-                        operation_jobs::UpdateOperationJobRequest {
-                            job_id: operation_job.job_id,
-                            status: "failed".into(),
-                            confirmation_status: None,
-                            confirmed_by: None,
-                            result_summary: None,
-                            error_code: Some("mcp_operation_audit_failed".into()),
-                            error_summary: Some(
+                        op_job_update(
+                            operation_job.job_id,
+                            "failed",
+                            None,
+                            Some("mcp_operation_audit_failed"),
+                            Some(
                                 "Could not persist the completed local alert operation audit"
                                     .into(),
                             ),
-                            actor: Some(actor),
-                        },
+                            &actor,
+                        ),
                     );
                     return Err("MCP_OPERATION_AUDIT_FAILED".into());
                 }
@@ -2535,17 +2480,17 @@ fn submit_local_alert_action(
             Ok(result)
         }
         Err(error) => {
-            let update = operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id.clone(),
-                status: "failed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: None,
-                error_code: Some("komari_alert_action_failed".into()),
-                error_summary: Some(error.clone()),
-                actor: Some(actor),
-            };
-            let _ = operation_jobs::operation_job_update(app.clone(), update);
+            let _ = operation_jobs::operation_job_update(
+                app.clone(),
+                op_job_update(
+                    &operation_job.job_id,
+                    "failed",
+                    None,
+                    Some("komari_alert_action_failed"),
+                    Some(error.clone()),
+                    &actor,
+                ),
+            );
             Err(error)
         }
     }
@@ -2693,16 +2638,14 @@ fn submit(
         log::error!("MCP access audit persistence failed: {error}");
         let _ = operation_jobs::operation_job_update(
             app.clone(),
-            operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id,
-                status: "failed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: None,
-                error_code: Some("mcp_access_audit_failed".into()),
-                error_summary: Some("Could not persist the MCP access audit record".into()),
-                actor: Some(actor.clone()),
-            },
+            op_job_update(
+                operation_job.job_id,
+                "failed",
+                None,
+                Some("mcp_access_audit_failed"),
+                Some("Could not persist the MCP access audit record".into()),
+                &actor,
+            ),
         );
         return Err("MCP_AUDIT_FAILED".into());
     }
@@ -2718,45 +2661,32 @@ fn submit(
     ) {
         let _ = operation_jobs::operation_job_update(
             app.clone(),
-            operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id.clone(),
-                status: "failed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: None,
-                error_code: Some("mcp_job_create_failed".into()),
-                error_summary: Some("Could not persist the MCP task record".into()),
-                actor: Some(format!("mcp-client:{}", client.id)),
-            },
+            op_job_update(
+                &operation_job.job_id,
+                "failed",
+                None,
+                Some("mcp_job_create_failed"),
+                Some("Could not persist the MCP task record".into()),
+                &format!("mcp-client:{}", client.id),
+            ),
         );
         return Err(error);
     }
     if let Err(error) = operation_jobs::operation_job_update(
         app.clone(),
-        operation_jobs::UpdateOperationJobRequest {
-            job_id: operation_job.job_id.clone(),
-            status: "running".into(),
-            confirmation_status: None,
-            confirmed_by: None,
-            result_summary: None,
-            error_code: None,
-            error_summary: None,
-            actor: Some(actor.clone()),
-        },
+        op_job_update(&operation_job.job_id, "running", None, None, None, &actor),
     ) {
         let _ = store::finish(app, &id, "failed");
         let _ = operation_jobs::operation_job_update(
             app.clone(),
-            operation_jobs::UpdateOperationJobRequest {
-                job_id: operation_job.job_id.clone(),
-                status: "failed".into(),
-                confirmation_status: None,
-                confirmed_by: None,
-                result_summary: None,
-                error_code: Some("mcp_operation_start_failed".into()),
-                error_summary: Some("Could not mark the MCP task as running".into()),
-                actor: Some(actor.clone()),
-            },
+            op_job_update(
+                &operation_job.job_id,
+                "failed",
+                None,
+                Some("mcp_operation_start_failed"),
+                Some("Could not mark the MCP task as running".into()),
+                &actor,
+            ),
         );
         return Err(error);
     }
@@ -2853,16 +2783,14 @@ fn submit(
         };
         output["status"] = json!(status);
         let (error_code, error_summary) = mcp_operation_error(&output, &tool);
-        let operation_update = operation_jobs::UpdateOperationJobRequest {
-            job_id: operation_job_id.clone(),
-            status: status.to_string(),
-            confirmation_status: None,
-            confirmed_by: None,
-            result_summary: mcp_operation_summary(&output, &tool),
-            error_code,
+        let operation_update = op_job_update(
+            &operation_job_id,
+            status,
+            mcp_operation_summary(&output, &tool),
+            error_code.as_deref(),
             error_summary,
-            actor: Some(actor.clone()),
-        };
+            &actor,
+        );
         if let Err(error) =
             operation_jobs::operation_job_update(app.clone(), operation_update.clone())
         {

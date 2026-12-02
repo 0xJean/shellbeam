@@ -19,18 +19,7 @@ pub struct WorkspaceInventorySnapshot {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceInventorySnapshotPayload {
-    pub host_key: String,
-    pub host_id: String,
-    pub host_name: String,
-    pub host_address: String,
-    pub username: String,
-    pub port: u16,
-    pub inventory: Value,
-    pub updated_at: i64,
-}
+pub type WorkspaceInventorySnapshotPayload = WorkspaceInventorySnapshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,16 +32,7 @@ pub struct PublicIpLocationSnapshot {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PublicIpLocationPayload {
-    pub ip: String,
-    pub location_label: String,
-    pub country_code: Option<String>,
-    pub country_name: Option<String>,
-    pub provider: String,
-    pub updated_at: i64,
-}
+pub type PublicIpLocationPayload = PublicIpLocationSnapshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,25 +54,7 @@ pub struct WorkspaceInventoryHostStateSnapshot {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceInventoryHostStatePayload {
-    pub host_key: String,
-    pub host_id: String,
-    pub host_name: String,
-    pub host_address: String,
-    pub username: String,
-    pub port: u16,
-    pub host_group: String,
-    pub tags: Vec<String>,
-    pub auth_type: String,
-    pub jump_host: Option<String>,
-    pub jump_port: Option<u16>,
-    pub jump_user: Option<String>,
-    pub status: String,
-    pub error: Option<String>,
-    pub updated_at: i64,
-}
+pub type WorkspaceInventoryHostStatePayload = WorkspaceInventoryHostStateSnapshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,8 +94,6 @@ fn open_workspace_inventory_db(
     super::sqlite_pool::open_pooled(&path, "workspace_inventory", |conn| {
         conn.execute_batch(
             r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS workspace_inventory_snapshots (
           host_key TEXT PRIMARY KEY NOT NULL,
           host_id TEXT NOT NULL,
@@ -208,25 +168,21 @@ pub fn list_workspace_inventory_snapshots(
     let conn = open_workspace_inventory_db(&app)?;
     let mut stmt = conn
         .prepare(
-            r#"
-            SELECT host_key, host_id, host_name, host_address, username, port, inventory_json, updated_at
-            FROM workspace_inventory_snapshots
-            ORDER BY updated_at DESC
-            "#,
+            "SELECT host_key, host_id, host_name, host_address, username, port, inventory_json, updated_at \
+             FROM workspace_inventory_snapshots ORDER BY updated_at DESC",
         )
         .map_err(|err| format!("Prepare workspace inventory snapshot query failed: {err}"))?;
     let mut rows = stmt
         .query([])
         .map_err(|err| format!("Query workspace inventory snapshots failed: {err}"))?;
     let mut snapshots = Vec::new();
-
     while let Some(row) = rows
         .next()
         .map_err(|err| format!("Read workspace inventory snapshot failed: {err}"))?
     {
-        let scope_key: String = row.get(0).map_err(|error| error.to_string())?;
-        let scope_host: String = row.get(1).map_err(|error| error.to_string())?;
-        if !super::server_monitor::observation_matches_vaults(&scope_key, &scope_host, &vault_ids) {
+        let host_key: String = row.get(0).map_err(|err| err.to_string())?;
+        let host_id: String = row.get(1).map_err(|err| err.to_string())?;
+        if !super::server_monitor::observation_matches_vaults(&host_key, &host_id, &vault_ids) {
             continue;
         }
         let inventory_json: String = row
@@ -234,35 +190,22 @@ pub fn list_workspace_inventory_snapshots(
             .map_err(|err| format!("Read workspace inventory json failed: {err}"))?;
         let inventory = serde_json::from_str::<Value>(&inventory_json)
             .map_err(|err| format!("Parse workspace inventory json failed: {err}"))?;
-        let port_raw: i64 = row
-            .get(5)
-            .map_err(|err| format!("Read workspace inventory port failed: {err}"))?;
-        let port = u16::try_from(port_raw).unwrap_or(22);
-
-        snapshots.push(WorkspaceInventorySnapshot {
-            host_key: row
-                .get(0)
-                .map_err(|err| format!("Read workspace inventory host key failed: {err}"))?,
-            host_id: row
-                .get(1)
-                .map_err(|err| format!("Read workspace inventory host id failed: {err}"))?,
-            host_name: row
-                .get(2)
-                .map_err(|err| format!("Read workspace inventory host name failed: {err}"))?,
-            host_address: row
-                .get(3)
-                .map_err(|err| format!("Read workspace inventory host address failed: {err}"))?,
-            username: row
-                .get(4)
-                .map_err(|err| format!("Read workspace inventory username failed: {err}"))?,
-            port,
-            inventory,
-            updated_at: row
-                .get(7)
-                .map_err(|err| format!("Read workspace inventory updated_at failed: {err}"))?,
-        });
+        snapshots.push(
+            (|| -> rusqlite::Result<WorkspaceInventorySnapshot> {
+                Ok(WorkspaceInventorySnapshot {
+                    host_key,
+                    host_id,
+                    host_name: row.get(2)?,
+                    host_address: row.get(3)?,
+                    username: row.get(4)?,
+                    port: u16::try_from(row.get::<_, i64>(5)?).unwrap_or(22),
+                    inventory,
+                    updated_at: row.get(7)?,
+                })
+            })()
+            .map_err(|err| format!("Read workspace inventory snapshot failed: {err}"))?,
+        );
     }
-
     Ok(snapshots)
 }
 
@@ -324,51 +267,37 @@ pub fn list_public_ip_locations(
     if ips.is_empty() {
         return Ok(Vec::new());
     }
-
     let conn = open_workspace_inventory_db(&app)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT ip, location_label, country_code, country_name, provider, updated_at \
+             FROM public_ip_locations WHERE ip = ?1",
+        )
+        .map_err(|err| format!("Prepare public IP location query failed: {err}"))?;
     let mut snapshots = Vec::new();
-
     for ip in ips {
-        let mut stmt = conn
-            .prepare(
-                r#"
-                SELECT ip, location_label, country_code, country_name, provider, updated_at
-                FROM public_ip_locations
-                WHERE ip = ?1
-                "#,
-            )
-            .map_err(|err| format!("Prepare public IP location query failed: {err}"))?;
         let mut rows = stmt
             .query(params![ip])
             .map_err(|err| format!("Query public IP location failed: {err}"))?;
-
         if let Some(row) = rows
             .next()
             .map_err(|err| format!("Read public IP location failed: {err}"))?
         {
-            snapshots.push(PublicIpLocationSnapshot {
-                ip: row
-                    .get(0)
-                    .map_err(|err| format!("Read public IP failed: {err}"))?,
-                location_label: row
-                    .get(1)
-                    .map_err(|err| format!("Read public IP location label failed: {err}"))?,
-                country_code: row
-                    .get(2)
-                    .map_err(|err| format!("Read public IP country code failed: {err}"))?,
-                country_name: row
-                    .get(3)
-                    .map_err(|err| format!("Read public IP country name failed: {err}"))?,
-                provider: row
-                    .get(4)
-                    .map_err(|err| format!("Read public IP location provider failed: {err}"))?,
-                updated_at: row
-                    .get(5)
-                    .map_err(|err| format!("Read public IP location updated_at failed: {err}"))?,
-            });
+            snapshots.push(
+                (|| -> rusqlite::Result<PublicIpLocationSnapshot> {
+                    Ok(PublicIpLocationSnapshot {
+                        ip: row.get(0)?,
+                        location_label: row.get(1)?,
+                        country_code: row.get(2)?,
+                        country_name: row.get(3)?,
+                        provider: row.get(4)?,
+                        updated_at: row.get(5)?,
+                    })
+                })()
+                .map_err(|err| format!("Read public IP location failed: {err}"))?,
+            );
         }
     }
-
     Ok(snapshots)
 }
 
@@ -417,84 +346,49 @@ pub fn list_workspace_inventory_host_states(
     let conn = open_workspace_inventory_db(&app)?;
     let mut stmt = conn
         .prepare(
-            r#"
-            SELECT host_key, host_id, host_name, host_address, username, port, host_group, tags_json,
-                   auth_type, jump_host, jump_port, jump_user, status, error, updated_at
-            FROM workspace_inventory_host_states
-            ORDER BY updated_at DESC
-            "#,
+            "SELECT host_key, host_id, host_name, host_address, username, port, host_group, tags_json, \
+             auth_type, jump_host, jump_port, jump_user, status, error, updated_at \
+             FROM workspace_inventory_host_states ORDER BY updated_at DESC",
         )
         .map_err(|err| format!("Prepare workspace inventory host states query failed: {err}"))?;
     let mut rows = stmt
         .query([])
         .map_err(|err| format!("Query workspace inventory host states failed: {err}"))?;
     let mut snapshots = Vec::new();
-
     while let Some(row) = rows
         .next()
         .map_err(|err| format!("Read workspace inventory host state failed: {err}"))?
     {
-        let scope_key: String = row.get(0).map_err(|error| error.to_string())?;
-        let scope_host: String = row.get(1).map_err(|error| error.to_string())?;
-        if !super::server_monitor::observation_matches_vaults(&scope_key, &scope_host, &vault_ids) {
+        let host_key: String = row.get(0).map_err(|err| err.to_string())?;
+        let host_id: String = row.get(1).map_err(|err| err.to_string())?;
+        if !super::server_monitor::observation_matches_vaults(&host_key, &host_id, &vault_ids) {
             continue;
         }
-        let tags_json: String = row
-            .get(7)
-            .map_err(|err| format!("Read workspace inventory host state tags failed: {err}"))?;
-        let tags = serde_json::from_str::<Vec<String>>(&tags_json).unwrap_or_default();
-        let port_raw: i64 = row
-            .get(5)
-            .map_err(|err| format!("Read workspace inventory host state port failed: {err}"))?;
-        let port = u16::try_from(port_raw).unwrap_or(22);
-        let jump_port_raw: Option<i64> = row.get(10).map_err(|err| {
-            format!("Read workspace inventory host state jump port failed: {err}")
-        })?;
-        let jump_port = jump_port_raw.and_then(|value| u16::try_from(value).ok());
-
-        snapshots.push(WorkspaceInventoryHostStateSnapshot {
-            host_key: row
-                .get(0)
-                .map_err(|err| format!("Read workspace inventory host state key failed: {err}"))?,
-            host_id: row
-                .get(1)
-                .map_err(|err| format!("Read workspace inventory host state id failed: {err}"))?,
-            host_name: row
-                .get(2)
-                .map_err(|err| format!("Read workspace inventory host state name failed: {err}"))?,
-            host_address: row.get(3).map_err(|err| {
-                format!("Read workspace inventory host state address failed: {err}")
-            })?,
-            username: row.get(4).map_err(|err| {
-                format!("Read workspace inventory host state username failed: {err}")
-            })?,
-            port,
-            host_group: row.get(6).map_err(|err| {
-                format!("Read workspace inventory host state group failed: {err}")
-            })?,
-            tags,
-            auth_type: row.get(8).map_err(|err| {
-                format!("Read workspace inventory host state auth type failed: {err}")
-            })?,
-            jump_host: row.get(9).map_err(|err| {
-                format!("Read workspace inventory host state jump host failed: {err}")
-            })?,
-            jump_port,
-            jump_user: row.get(11).map_err(|err| {
-                format!("Read workspace inventory host state jump user failed: {err}")
-            })?,
-            status: row.get(12).map_err(|err| {
-                format!("Read workspace inventory host state status failed: {err}")
-            })?,
-            error: row.get(13).map_err(|err| {
-                format!("Read workspace inventory host state error failed: {err}")
-            })?,
-            updated_at: row.get(14).map_err(|err| {
-                format!("Read workspace inventory host state updated_at failed: {err}")
-            })?,
-        });
+        snapshots.push(
+            (|| -> rusqlite::Result<WorkspaceInventoryHostStateSnapshot> {
+                let tags_json: String = row.get(7)?;
+                let jump_port_raw: Option<i64> = row.get(10)?;
+                Ok(WorkspaceInventoryHostStateSnapshot {
+                    host_key,
+                    host_id,
+                    host_name: row.get(2)?,
+                    host_address: row.get(3)?,
+                    username: row.get(4)?,
+                    port: u16::try_from(row.get::<_, i64>(5)?).unwrap_or(22),
+                    host_group: row.get(6)?,
+                    tags: serde_json::from_str(&tags_json).unwrap_or_default(),
+                    auth_type: row.get(8)?,
+                    jump_host: row.get(9)?,
+                    jump_port: jump_port_raw.and_then(|v| u16::try_from(v).ok()),
+                    jump_user: row.get(11)?,
+                    status: row.get(12)?,
+                    error: row.get(13)?,
+                    updated_at: row.get(14)?,
+                })
+            })()
+            .map_err(|err| format!("Read workspace inventory host state failed: {err}"))?,
+        );
     }
-
     Ok(snapshots)
 }
 
@@ -629,45 +523,29 @@ fn list_scoped_tool_statuses(
         .next()
         .map_err(|err| format!("Read workspace tool status failed: {err}"))?
     {
-        let port_raw: i64 = row
-            .get(5)
-            .map_err(|err| format!("Read workspace tool status port failed: {err}"))?;
-        let port = u16::try_from(port_raw).unwrap_or(22);
         let status_json: String = row
             .get(8)
             .map_err(|err| format!("Read workspace tool status json failed: {err}"))?;
         let status = serde_json::from_str::<Value>(&status_json)
             .map_err(|err| format!("Parse workspace tool status json failed: {err}"))?;
-
-        snapshots.push(WorkspaceToolStatusSnapshot {
-            vault_id: vault.to_string(),
-            host_key: row
-                .get(0)
-                .map_err(|err| format!("Read workspace tool status host key failed: {err}"))?,
-            host_id: row
-                .get(1)
-                .map_err(|err| format!("Read workspace tool status host id failed: {err}"))?,
-            host_name: row
-                .get(2)
-                .map_err(|err| format!("Read workspace tool status host name failed: {err}"))?,
-            host_address: row
-                .get(3)
-                .map_err(|err| format!("Read workspace tool status host address failed: {err}"))?,
-            username: row
-                .get(4)
-                .map_err(|err| format!("Read workspace tool status username failed: {err}"))?,
-            port,
-            tool_id: row
-                .get(6)
-                .map_err(|err| format!("Read workspace tool status tool id failed: {err}"))?,
-            tool_name: row
-                .get(7)
-                .map_err(|err| format!("Read workspace tool status tool name failed: {err}"))?,
-            status,
-            updated_at: row
-                .get(9)
-                .map_err(|err| format!("Read workspace tool status updated_at failed: {err}"))?,
-        });
+        snapshots.push(
+            (|| -> rusqlite::Result<WorkspaceToolStatusSnapshot> {
+                Ok(WorkspaceToolStatusSnapshot {
+                    vault_id: vault.to_string(),
+                    host_key: row.get(0)?,
+                    host_id: row.get(1)?,
+                    host_name: row.get(2)?,
+                    host_address: row.get(3)?,
+                    username: row.get(4)?,
+                    port: u16::try_from(row.get::<_, i64>(5)?).unwrap_or(22),
+                    tool_id: row.get(6)?,
+                    tool_name: row.get(7)?,
+                    status,
+                    updated_at: row.get(9)?,
+                })
+            })()
+            .map_err(|err| format!("Read workspace tool status failed: {err}"))?,
+        );
     }
 
     Ok(snapshots)

@@ -91,8 +91,6 @@ fn open_server_monitor_db(
     super::sqlite_pool::open_pooled(&path, "server_monitor", |conn| {
         conn.execute_batch(
             r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS server_monitor_latest (
           host_key TEXT PRIMARY KEY NOT NULL,
           host_id TEXT NOT NULL,
@@ -152,59 +150,46 @@ pub fn list_server_monitor_latest(
         )
         .map_err(|err| format!("Prepare server monitor latest query failed: {err}"))?;
 
-    let rows = stmt
-        .query_map([], |row| {
-            let port_raw: i64 = row.get(5)?;
-            let snapshot_json: Option<String> = row.get(7)?;
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                u16::try_from(port_raw).unwrap_or(22),
-                row.get::<_, String>(6)?,
-                snapshot_json,
-                row.get::<_, i64>(8)?,
-                row.get::<_, Option<i64>>(9)?,
-                row.get::<_, Option<String>>(10)?,
-                row.get::<_, i64>(11)?,
-            ))
-        })
+    let mut rows = stmt
+        .query([])
         .map_err(|err| format!("Query server monitor latest failed: {err}"))?;
-
     let mut latest = Vec::new();
-    for row in rows {
-        let (
-            host_key,
-            host_id,
-            host_name,
-            host_address,
-            username,
-            port,
-            status,
-            snapshot_json,
-            last_attempt_at,
-            last_success_at,
-            error,
-            updated_at,
-        ) = row.map_err(|err| format!("Read server monitor latest failed: {err}"))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|err| format!("Read server monitor latest failed: {err}"))?
+    {
+        let host_key: String = row
+            .get(0)
+            .map_err(|err| format!("Read server monitor latest failed: {err}"))?;
+        let host_id: String = row
+            .get(1)
+            .map_err(|err| format!("Read server monitor latest failed: {err}"))?;
         if !observation_matches_vaults(&host_key, &host_id, &vault_ids) {
             continue;
         }
+        let snapshot_json: Option<String> = row
+            .get(7)
+            .map_err(|err| format!("Read server monitor latest failed: {err}"))?;
+        let read_row = (|| -> rusqlite::Result<ServerMonitorLatest> {
+            Ok(ServerMonitorLatest {
+                host_key,
+                host_id,
+                host_name: row.get(2)?,
+                host_address: row.get(3)?,
+                username: row.get(4)?,
+                port: u16::try_from(row.get::<_, i64>(5)?).unwrap_or(22),
+                status: row.get(6)?,
+                snapshot: None,
+                last_attempt_at: row.get(8)?,
+                last_success_at: row.get(9)?,
+                error: row.get(10)?,
+                updated_at: row.get(11)?,
+            })
+        })()
+        .map_err(|err| format!("Read server monitor latest failed: {err}"))?;
         latest.push(ServerMonitorLatest {
-            host_key,
-            host_id,
-            host_name,
-            host_address,
-            username,
-            port,
-            status,
             snapshot: parse_snapshot(snapshot_json)?,
-            last_attempt_at,
-            last_success_at,
-            error,
-            updated_at,
+            ..read_row
         });
     }
 
@@ -231,21 +216,18 @@ pub fn list_server_monitor_history(
         )
         .map_err(|err| format!("Prepare server monitor history query failed: {err}"))?;
 
-    let rows = stmt
-        .query_map(params![query.host_key, from, to], |row| {
-            let snapshot_json: String = row.get(2)?;
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                snapshot_json,
-            ))
-        })
+    let mut rows = stmt
+        .query(params![query.host_key, from, to])
         .map_err(|err| format!("Query server monitor history failed: {err}"))?;
-
     let mut history = Vec::new();
-    for row in rows {
-        let (host_key, sampled_at, snapshot_json) =
-            row.map_err(|err| format!("Read server monitor history failed: {err}"))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|err| format!("Read server monitor history failed: {err}"))?
+    {
+        let (host_key, sampled_at, snapshot_json): (String, i64, String) =
+            (|| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))().map_err(
+                |err: rusqlite::Error| format!("Read server monitor history failed: {err}"),
+            )?;
         let snapshot = serde_json::from_str::<Value>(&snapshot_json)
             .map_err(|err| format!("Parse server monitor history snapshot failed: {err}"))?;
         history.push(ServerMonitorHistoryPoint {

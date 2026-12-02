@@ -4,8 +4,8 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::storage::{
-    app_data_dir, legacy_entry_owner, load_vault_host_indexes, now_unix_ms, read_json_or_default,
-    retire_legacy_file, split_by_owner, vault_data_file_name, write_json_compact, VaultHostIndex,
+    app_data_dir, legacy_entry_owner, load_vault_host_indexes, migrate_legacy_entries, now_unix_ms,
+    read_json_or_default, trim_oldest, vault_data_file_name, write_json_compact, VaultHostIndex,
 };
 
 /// Pre-vault global file; each vault now has `activity_log_vault_{id}.json`.
@@ -36,10 +36,7 @@ fn log_path(dir: &Path, vault_id: Option<&str>) -> PathBuf {
 }
 
 fn trim_log(log: &mut Vec<ActivityEntry>) {
-    if log.len() > MAX_ACTIVITY_ENTRIES {
-        let drop = log.len() - MAX_ACTIVITY_ENTRIES;
-        log.drain(0..drop);
-    }
+    trim_oldest(log, MAX_ACTIVITY_ENTRIES);
 }
 
 /// Split the pre-vault global log into the vaults owning each host.
@@ -47,35 +44,15 @@ fn migrate_legacy_in(
     dir: &Path,
     indexes: impl FnOnce() -> Result<Vec<VaultHostIndex>, String>,
 ) -> Result<(), String> {
-    let legacy_path = dir.join(ACTIVITY_LOG_FILE);
-    if !legacy_path.exists() {
-        return Ok(());
-    }
-    let legacy = read_json_or_default::<Vec<ActivityEntry>>(&legacy_path)?;
-    let indexes = indexes()?;
-    let split = split_by_owner(&legacy, |entry| {
-        vec![legacy_entry_owner(
-            entry.host_id.as_deref(),
-            &entry.host_address,
-            &indexes,
-        )]
-    });
-    for (vault_id, moved) in split {
-        let path = log_path(dir, Some(&vault_id));
-        let mut log = read_json_or_default::<Vec<ActivityEntry>>(&path)?;
-        for entry in moved {
-            if !log.iter().any(|existing| existing.id == entry.id) {
-                log.push(entry);
-            }
-        }
-        log.sort_by_key(|entry| entry.created_at);
-        trim_log(&mut log);
-        write_json_compact(&path, &log)?;
-    }
-    if legacy_path.exists() {
-        retire_legacy_file(&legacy_path)?;
-    }
-    Ok(())
+    migrate_legacy_entries::<ActivityEntry>(
+        dir,
+        ACTIVITY_LOG_FILE,
+        MAX_ACTIVITY_ENTRIES,
+        indexes,
+        |entry, idx| legacy_entry_owner(entry.host_id.as_deref(), &entry.host_address, idx),
+        |entry| &entry.id,
+        |entry| entry.created_at,
+    )
 }
 
 /// Caller holds ACTIVITY_LOG_LOCK.

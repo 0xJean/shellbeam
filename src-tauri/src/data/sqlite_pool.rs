@@ -1,5 +1,5 @@
 use rusqlite::Connection;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -211,6 +211,23 @@ where
         identity: post_open_identity,
         conn: Some(conn),
     })
+}
+
+/// Quote a SQLite identifier safely for PRAGMA or DDL interpolation.
+pub(crate) fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Return all column names declared on `table` via `PRAGMA table_info`.
+pub(crate) fn table_columns(db: &Connection, table: &str) -> Result<BTreeSet<String>, String> {
+    let mut stmt = db
+        .prepare(&format!("PRAGMA table_info({})", quote_ident(table)))
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| err.to_string())?;
+    rows.collect::<Result<_, _>>()
+        .map_err(|err| err.to_string())
 }
 
 /// Drop all idle pooled connections and clear schema-init caches.

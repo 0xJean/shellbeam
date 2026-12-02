@@ -89,6 +89,23 @@ extern "C" {
     fn DNSServiceRefDeallocate(sd_ref: DNSServiceRef);
 }
 
+unsafe fn select_once(fd: i32, timeout: std::time::Duration) -> bool {
+    let mut tv = libc::timeval {
+        tv_sec: timeout.as_secs() as _,
+        tv_usec: timeout.subsec_micros() as _,
+    };
+    let mut fds: libc::fd_set = std::mem::zeroed();
+    libc::FD_ZERO(&mut fds);
+    libc::FD_SET(fd, &mut fds);
+    libc::select(
+        fd + 1,
+        &mut fds,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        &mut tv,
+    ) > 0
+}
+
 unsafe fn process_ref(sd_ref: DNSServiceRef, timeout_ms: u64) {
     let fd = DNSServiceRefSockFD(sd_ref);
     if fd < 0 {
@@ -97,21 +114,7 @@ unsafe fn process_ref(sd_ref: DNSServiceRef, timeout_ms: u64) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     while std::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let mut tv = libc::timeval {
-            tv_sec: remaining.as_secs() as _,
-            tv_usec: remaining.subsec_micros() as _,
-        };
-        let mut fds: libc::fd_set = std::mem::zeroed();
-        libc::FD_ZERO(&mut fds);
-        libc::FD_SET(fd, &mut fds);
-        let n = libc::select(
-            fd + 1,
-            &mut fds,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut tv,
-        );
-        if n > 0 {
+        if select_once(fd, remaining) {
             DNSServiceProcessResult(sd_ref);
         } else {
             break;
@@ -359,21 +362,7 @@ pub fn start_discover(app: tauri::AppHandle) -> Result<(), String> {
             log::info!("[iOS discover] browse fd={}", fd);
 
             while DISCOVER_RUNNING.load(Ordering::SeqCst) {
-                let mut tv = libc::timeval {
-                    tv_sec: 0,
-                    tv_usec: 500_000,
-                };
-                let mut fds: libc::fd_set = std::mem::zeroed();
-                libc::FD_ZERO(&mut fds);
-                libc::FD_SET(fd, &mut fds);
-                let n = libc::select(
-                    fd + 1,
-                    &mut fds,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    &mut tv,
-                );
-                if n > 0 {
+                if select_once(fd, std::time::Duration::from_millis(500)) {
                     DNSServiceProcessResult(browse_ref);
                 }
             }
