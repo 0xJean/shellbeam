@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useT } from '@/lib/i18n'
 import { parseSshConfig, createHost, isGitHostingHost, type SshConfigEntry } from '@/lib/hosts'
 import { CircleCheck, Loader2, AlertCircle, Info, Route, X } from 'lucide-react'
-import { hostOverlaysCopy } from '@/lib/locales/host-overlays-v3'
+import { hostOverlaysCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 
 interface SshImportDialogProps {

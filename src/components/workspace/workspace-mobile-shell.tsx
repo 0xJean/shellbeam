@@ -1,7 +1,7 @@
 import { sendInteractiveInput } from '@/lib/interactive-session'
 import type { HostProfile } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
-import { workspaceMobileV3Copy } from '@/lib/locales/workspace-mobile-v3'
+import { workspaceMobileV3Copy } from '@/lib/locales/app-extras'
 import { useHostNetworkMetadata } from '@/hooks/use-host-network-metadata'
 import { useWorkspaceInventoryStates } from '@/lib/workspace-inventory-state'
 import { resolveWorkspaceMetricsHost } from '@/lib/workspace-metrics'

@@ -19,8 +19,7 @@ import {
 } from 'lucide-react'
 import type { PeerBridgePermissions, SyncTrustedPeer, SyncDataOptions } from '@/lib/sync'
 import { Button } from '@/components/ui/button'
-import { syncBackupCopy } from '@/lib/locales/sync-backup-v3'
-import { syncVaultCopy } from '@/lib/locales/sync-vault'
+import { syncBackupCopy, syncVaultCopy } from '@/lib/locales/app-extras'
 import { companionCopy } from '@/lib/locales/companion'
 import { fill } from '@/lib/locales/probe-install'
 import {

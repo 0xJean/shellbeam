@@ -120,15 +120,6 @@ export function androidNsdRegister(port: number, instanceName: string): void {
 }
 
 /**
- * Unregister NSD service on Android.
- */
-export function androidNsdUnregister(): void {
-  if (hasNsdBridge()) {
-    try { window.ShellBeamNSD!.unregisterService() } catch { /* silent */ }
-  }
-}
-
-/**
  * Diagnostic: check Android NSD bridge status.
  * Call from browser console or sync panel to debug NSD issues.
  */

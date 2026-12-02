@@ -3,7 +3,7 @@ import { HostForm } from '@/components/host-form'
 import type { HostProfile, HostProfileDraft } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
 import { useMobileBackHandler } from '@/lib/mobile-back'
-import { mobileHostsCopy } from '@/lib/locales/mobile-hosts-v3'
+import { mobileHostsCopy } from '@/lib/locales/app-extras'
 import { ClipboardSshChip } from './clipboard-ssh-chip'
 
 export interface MobileNewHostProps {

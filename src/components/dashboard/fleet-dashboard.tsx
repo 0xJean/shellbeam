@@ -42,7 +42,7 @@ import { useFleetMetrics, isOpenAlert, type FleetHost } from '@/hooks/use-fleet-
 import { useHostNetworkMetadata } from '@/hooks/use-host-network-metadata'
 import { hasSshConnection, type HostProfile } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
-import { fleetDashboardCopy } from '@/lib/locales/fleet-dashboard'
+import { fleetDashboardCopy } from '@/lib/locales/monitoring-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { unifiedProbeCopy } from '@/lib/locales/unified-probe'
 import {

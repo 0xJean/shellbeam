@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ArrowUpFromLine, CircleCheck, CircleX, Loader2 } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
-import { sftpCopyFor } from '@/lib/locales/sftp-v3'
+import { sftpCopyFor } from '@/lib/locales/workspace-extras'
 import { formatBytes, summarizeTransfers, transferPercent, type SftpTransferItem } from '@/lib/sftp-transfers'
 import { cn } from '@/lib/utils'
 

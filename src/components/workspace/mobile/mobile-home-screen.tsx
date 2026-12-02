@@ -1,8 +1,7 @@
-import type { ReactNode } from 'react'
 import { ChevronLeft, LayoutGrid, List, Loader2, Plus, RefreshCw, Search } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
-import { workspaceMobileV3Copy } from '@/lib/locales/workspace-mobile-v3'
+import { workspaceMobileV3Copy } from '@/lib/locales/app-extras'
 import type { HostOpsHealthState } from '@/lib/host-ops-view'
 import type { WorkspaceAppId } from '@/lib/workspace'
 import { cn } from '@/lib/utils'
@@ -128,12 +127,5 @@ export function MobileDock({ data, onOpen, onQuickActions, onSearch }: { data: M
     <div data-testid="mobile-home-dock" className={cn('flex w-full items-center gap-1 rounded-2xl p-1.5 shadow-[var(--workspace-shadow-overlay)]', glass)}>
       {DOCK_APPS.map((app) => <SpringboardApp key={app} app={app} data={data} onOpen={onOpen} onQuickActions={onQuickActions} dock />)}
     </div>
-  </div>
-}
-
-export function MobileSheetScrim({ children, onClose, label }: { children: ReactNode; onClose: () => void; label: string }) {
-  return <div role="dialog" aria-modal="true" aria-label={label} className="absolute inset-0 z-50">
-    <button type="button" tabIndex={-1} aria-hidden="true" className="absolute inset-0 h-full w-full cursor-default bg-[var(--workspace-surface-950)] opacity-60 backdrop-blur-md" onClick={onClose} />
-    {children}
   </div>
 }

@@ -3,7 +3,7 @@ import 'driver.js/dist/driver.css'
 import '@/styles/interactive-tour.css'
 import { findTourTarget, TOUR_READY, TOUR_STEPS, waitForTourTarget, type InteractiveTourId, type TourOutcome } from './interactive-tour'
 import type { Locale } from './i18n'
-import { guideAuditCopy } from './locales/guide-audit-v3'
+import { guideAuditCopy } from './locales/app-extras'
 import { fill } from './locales/probe-install'
 
 interface TourOptions {

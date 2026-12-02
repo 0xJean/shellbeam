@@ -8,7 +8,7 @@ import { getKomariMappingState } from '@/lib/komari-persistence'
 import { vaultGetSecret } from '@/lib/vault'
 import { HOST_METADATA_CHANGED, listHostMetadata, metadataAction, metadataSession, notifyHostMetadataChanged, readRemoteHostMetadata, type HostMetadata, type HostMetadataBinding } from '@/lib/host-metadata-sync'
 import { Button } from './ui/button'
-import { hostMetadataSyncCopy } from '@/lib/locales/host-metadata-sync'
+import { hostMetadataSyncCopy } from '@/lib/locales/monitoring-extras'
 
 type Candidate = { integration: KomariIntegration; nodeId: string; revision: number }
 function ConflictChoices({ row, zh, busy, apply }: { row: HostMetadataBinding; zh: boolean; busy: boolean; apply: (choices: Partial<Record<keyof HostMetadata, 'local' | 'remote'>>) => void }) {

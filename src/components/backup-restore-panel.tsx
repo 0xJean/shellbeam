@@ -9,7 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { backupCreate, backupRestore, type BackupRestoreResult } from '@/lib/backup'
 import { fill } from '@/lib/locales/probe-install'
-import { syncBackupCopy } from '@/lib/locales/sync-backup-v3'
+import { syncBackupCopy } from '@/lib/locales/app-extras'
 
 const DATA_ITEMS = [
   { key: 'hosts', label: 'backup.hosts' },

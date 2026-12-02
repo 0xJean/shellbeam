@@ -14,4 +14,4 @@ export function channelLabel(value: unknown, fallback: string, locale: string) {
   if (value && typeof value === 'object') { const map = value as Record<string, unknown>; const v = map[locale] ?? map[locale.replace('-', '_')] ?? map.en; if (typeof v === 'string') return v.slice(0, 300) }
   return fallback
 }
-export { policyCopy } from './locales/monitoring-policy'
+export { policyCopy } from './locales/monitoring-extras'

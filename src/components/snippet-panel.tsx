@@ -27,7 +27,7 @@ import { useSnippetVariableFill } from '@/hooks/use-snippet-variable-fill'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
-import { snippetsV3Copy } from '@/lib/locales/snippets-v3'
+import { snippetsV3Copy } from '@/lib/locales/workspace-extras'
 import { parseSnippetVariables } from '@/lib/snippet-variables'
 
 const TAG_TONES = [

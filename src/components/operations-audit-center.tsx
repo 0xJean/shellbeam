@@ -24,7 +24,7 @@ import {
 } from '@/lib/operation-job'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { guideAuditCopy } from '@/lib/locales/guide-audit-v3'
+import { guideAuditCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 
 export type OperationsAuditView = 'operations' | 'audit'

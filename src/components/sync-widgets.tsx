@@ -1,7 +1,6 @@
-import { useRef } from 'react'
 import { Laptop, Monitor, Smartphone, CheckCircle2 } from 'lucide-react'
 import { useT } from '@/lib/i18n'
-import { syncBackupCopy } from '@/lib/locales/sync-backup-v3'
+import { syncBackupCopy } from '@/lib/locales/app-extras'
 import { cn } from '@/lib/utils'
 
 export function ScanRadar({ scanning, found = 0 }: { scanning: boolean; found?: number }) {
@@ -38,48 +37,6 @@ export function CodeDigits({ code, label }: { code: string; label: string }) {
     <div role="group" aria-label={label} className="flex items-center justify-center gap-2">
       {code.split('').map((digit, i) => (
         <span key={i} className="flex h-14 w-11 items-center justify-center rounded-lg bg-[var(--workspace-surface-800)] font-mono text-[26px] font-semibold text-[var(--workspace-text-strong)]">{digit}</span>
-      ))}
-    </div>
-  )
-}
-
-export function PinInput({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
-  const refs = useRef<(HTMLInputElement | null)[]>([])
-  const digits = value.padEnd(6, '').slice(0, 6).split('')
-
-  function handleChange(idx: number, char: string) {
-    if (!/^\d?$/.test(char)) return
-    const next = [...digits]
-    next[idx] = char
-    onChange(next.join('').replace(/ /g, ''))
-    if (char && idx < 5) refs.current[idx + 1]?.focus()
-  }
-
-  function handleKeyDown(idx: number, e: React.KeyboardEvent) {
-    if (e.key === 'Backspace' && !digits[idx] && idx > 0) {
-      refs.current[idx - 1]?.focus()
-    }
-  }
-
-  return (
-    <div className="flex items-center justify-center gap-2">
-      {Array.from({ length: 6 }).map((_, i) => (
-        <input
-          key={i}
-          ref={(el) => { refs.current[i] = el }}
-          type="text"
-          inputMode="numeric"
-          maxLength={1}
-          value={digits[i]?.trim() || ''}
-          onChange={(e) => handleChange(i, e.target.value)}
-          onKeyDown={(e) => handleKeyDown(i, e)}
-          disabled={disabled}
-          className={cn(
-            'flex h-12 w-10 items-center justify-center rounded-lg border-2 bg-[var(--workspace-surface-800)] text-center text-lg font-bold text-[var(--workspace-text-strong)] outline-none transition-all',
-            digits[i]?.trim() ? 'border-[color:var(--workspace-primary-500)]' : 'border-[color:var(--workspace-border-soft)]',
-            disabled && 'opacity-50',
-          )}
-        />
       ))}
     </div>
   )

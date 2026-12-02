@@ -12,7 +12,7 @@ import {
 import type { HostProfile } from '@/lib/hosts'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
-import { knownHostsV3Copy } from '@/lib/locales/known-history-v3'
+import { knownHostsV3Copy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 
 type KnownHostFilter = 'all' | 'associated' | 'unassociated'

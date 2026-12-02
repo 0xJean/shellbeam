@@ -3,7 +3,7 @@ import { groupKomariAlertIncidents } from '@/lib/komari-alert-incidents'
 import { AlertTriangle, Check, CheckCircle2, ChevronRight, CircleAlert, Clock3, ExternalLink, History, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useT } from '@/lib/i18n'
-import { monitoringAlertsCopy } from '@/lib/locales/monitoring-alerts'
+import { monitoringAlertsCopy } from '@/lib/locales/monitoring-extras'
 import { fill } from '@/lib/locales/probe-install'
 import type {
   KomariAlertAuditEntry,

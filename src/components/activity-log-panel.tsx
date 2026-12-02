@@ -24,7 +24,7 @@ import OperationsAuditCenter from './operations-audit-center'
 import { Input } from '@/components/ui/input'
 import { BarList, ChartCard, SegmentedTabs, Sparkline } from '@/components/charts/chart-primitives'
 import { buildActivityHeatmap, dailyCounts, groupEntriesByDay, heatmapLevel, rankHosts, withinDays } from '@/lib/activity-timeline'
-import { historyV3Copy } from '@/lib/locales/known-history-v3'
+import { historyV3Copy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 
 const ACTIVITY_RETENTION = 500

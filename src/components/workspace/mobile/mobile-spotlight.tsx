@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Search } from 'lucide-react'
 import { useT } from '@/lib/i18n'
-import { workspaceMobileV3Copy } from '@/lib/locales/workspace-mobile-v3'
+import { workspaceMobileV3Copy } from '@/lib/locales/app-extras'
 import { WORKSPACE_APPS, type WorkspaceAppId } from '@/lib/workspace'
 import { cn } from '@/lib/utils'
 import { WorkspaceAppIcon } from '../workspace-app-grid'

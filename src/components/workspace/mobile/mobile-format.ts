@@ -1,5 +1,5 @@
 import { fill } from '@/lib/locales/probe-install'
-import { mobileFormatCopy, type WorkspaceMobileV3Copy } from '@/lib/locales/workspace-mobile-v3'
+import { mobileFormatCopy, type WorkspaceMobileV3Copy } from '@/lib/locales/app-extras'
 import type { HostOpsHealthState } from '@/lib/host-ops-view'
 
 const DAY_MS = 86_400_000

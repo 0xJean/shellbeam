@@ -37,8 +37,8 @@ import {
 import { fileToBase64, joinRemotePath, parentRemotePath } from '@/lib/remote-path'
 import { createRemoteFsClient } from '@/lib/remote-fs'
 import { fill } from '@/lib/locales/probe-install'
-import { sftpCopyFor } from '@/lib/locales/sftp-v3'
-import { mobileMiscV3Copy } from '@/lib/locales/mobile-misc-v3'
+import { sftpCopyFor } from '@/lib/locales/workspace-extras'
+import { mobileMiscV3Copy } from '@/lib/locales/app-extras'
 import {
   applyTransferProgress,
   clearFinishedTransfers,

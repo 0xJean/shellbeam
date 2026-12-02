@@ -8,7 +8,7 @@ import { useSessions } from '@/contexts/sessions-context'
 import { getSessionBrowserTabs, resolveBrowserRouteMode } from '@/contexts/session-browser-state'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/i18n'
-import { browserV3Copy } from '@/lib/locales/browser-v3'
+import { browserV3Copy } from '@/lib/locales/workspace-extras'
 import {
   goBackBrowserWindow,
   goForwardBrowserWindow,

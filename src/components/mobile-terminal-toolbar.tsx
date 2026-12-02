@@ -1,5 +1,5 @@
 import { useT } from '@/lib/i18n'
-import { mobileTerminalV3Copy } from '@/lib/locales/mobile-terminal-v3'
+import { mobileTerminalV3Copy } from '@/lib/locales/app-extras'
 import { isMobileDevice } from '@/lib/mobile-back'
 import { cn } from '@/lib/utils'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronsLeftRight, ClipboardPaste, Keyboard, KeyboardOff, X } from 'lucide-react'

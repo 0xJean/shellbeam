@@ -1,5 +1,5 @@
 import { useT } from '@/lib/i18n'
-import { workspaceMobileV3Copy } from '@/lib/locales/workspace-mobile-v3'
+import { workspaceMobileV3Copy } from '@/lib/locales/app-extras'
 import { formatBytesRate } from '@/lib/metric-series'
 import type { WorkspaceAppId } from '@/lib/workspace'
 import { SpringboardApp } from './mobile-home-screen'

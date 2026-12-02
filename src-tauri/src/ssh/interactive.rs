@@ -1876,7 +1876,8 @@ mod tests {
                     events: events.into(),
                     written: Vec::new(),
                 };
-                for _ in 0..512 {
+                let max_iters = payload.len() + writer.events.len() + 16;
+                for _ in 0..max_iters {
                     if pending.is_empty() {
                         break;
                     }

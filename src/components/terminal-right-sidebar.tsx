@@ -10,7 +10,7 @@ import { Activity, ArrowUpRight, Clock, Code2, Copy, Palette, Play, Rocket, Sear
 import { Sparkline } from '@/components/charts/chart-primitives'
 import { useHostMetricHistory } from '@/hooks/use-host-metric-history'
 import type { HostProfile } from '@/lib/hosts'
-import { terminalSidebarCopy } from '@/lib/locales/terminal-sidebar'
+import { terminalSidebarCopy } from '@/lib/locales/workspace-extras'
 import { formatBytes, formatBytesRate } from '@/lib/metric-series'
 import { resolveWorkspaceMetricsHost } from '@/lib/workspace-metrics'
 import { useWorkspaceProviderState } from '@/lib/workspace-provider-state'

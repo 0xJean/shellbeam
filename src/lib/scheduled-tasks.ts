@@ -126,17 +126,8 @@ export function saveScheduledTasks(vaultId: string | undefined, hostId: string, 
   return normalized
 }
 
-export function clearScheduledTasks(vaultId: string | undefined, hostId: string) {
-  for (const task of loadScheduledTasks(vaultId, hostId)) revokeScheduledTaskAuthorization(vaultId, task)
-  saveScheduledTasks(vaultId, hostId, [])
-}
-
 export function isScheduledTaskDue(task: ScheduledTask, now = Date.now()) {
   return task.enabled && task.lastStatus !== 'running' && task.nextRunAt !== null && task.nextRunAt <= now
-}
-
-export function scheduledTaskSummary(task: ScheduledTask) {
-  return `${task.name} · every ${task.intervalMinutes}m · ${safeOperationTarget(task.command, 120)}`
 }
 
 interface ScheduledTaskOperationOptions {

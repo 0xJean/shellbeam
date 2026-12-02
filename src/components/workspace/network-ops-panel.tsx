@@ -5,7 +5,7 @@ import { HealthChecksPanel } from '@/components/health-checks-panel'
 import type { HostProfile } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
-import { workspaceNetLogsCopy } from '@/lib/locales/workspace-netlogs'
+import { workspaceNetLogsCopy } from '@/lib/locales/workspace-extras'
 import { collectNetworkOps, networkPortCommand, networkProcessCommand, type NetworkOpsSnapshot, type NetworkSocket } from '@/lib/network-ops'
 import { cn } from '@/lib/utils'
 

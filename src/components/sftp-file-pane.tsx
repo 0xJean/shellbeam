@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fill } from '@/lib/locales/probe-install'
-import { sftpCopyFor } from '@/lib/locales/sftp-v3'
+import { sftpCopyFor } from '@/lib/locales/workspace-extras'
 import { formatBytes } from '@/lib/sftp-transfers'
 import { cn } from '@/lib/utils'
 import { FileTypeIcon } from './file-type-icon'

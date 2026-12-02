@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useT } from '@/lib/i18n'
-import { sshAuthPromptCopy } from '@/lib/locales/ssh-auth-prompt'
+import { sshAuthPromptCopy } from '@/lib/locales/app-extras'
 
 export interface SshAuthPrompt {
   id: string

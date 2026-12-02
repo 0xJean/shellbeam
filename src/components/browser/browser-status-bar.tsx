@@ -1,7 +1,7 @@
 import { LoaderCircle } from 'lucide-react'
 import type { SessionBrowserState } from '@/contexts/session-browser-state'
 import { useT } from '@/lib/i18n'
-import { browserV3Copy } from '@/lib/locales/browser-v3'
+import { browserV3Copy } from '@/lib/locales/workspace-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { cn } from '@/lib/utils'
 import type { LocalizedBrowserRouteIndicator } from './browser-view-state'

@@ -1,6 +1,6 @@
 import { classifyCommandRisk, type CommandRisk } from '@/lib/command-risk'
 import { useT } from '@/lib/i18n'
-import { mobileTerminalV3Copy } from '@/lib/locales/mobile-terminal-v3'
+import { mobileTerminalV3Copy } from '@/lib/locales/app-extras'
 import { cn } from '@/lib/utils'
 import { ShieldAlert, ShieldCheck, TriangleAlert } from 'lucide-react'
 

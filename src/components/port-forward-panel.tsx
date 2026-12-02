@@ -26,7 +26,7 @@ import type { HostProfile } from '@/lib/hosts'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
-import { portForwardCopy } from '@/lib/locales/port-forward-v3'
+import { portForwardCopy } from '@/lib/locales/workspace-extras'
 import { useWorkspaceInventoryStates } from '@/lib/workspace-inventory-state'
 import { getHostInventoryResource, HostMetadataLine } from './host-display-meta'
 import {

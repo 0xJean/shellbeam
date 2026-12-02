@@ -138,32 +138,6 @@ export async function hideBrowserWebview(browserId: string) {
   }
 }
 
-export async function startBrowserPortForward(params: {
-  browserId: string
-  sessionId: string
-  vaultId?: string
-  hostId?: string
-  acceptedHostKey?: HostKeyAcceptance
-  host: string
-  port: number
-  username: string
-  authType: AuthType
-  password?: string
-  privateKey?: string
-  jumpHost?: string
-  jumpPort?: number
-  jumpUser?: string
-  remoteHost: string
-  remotePort: number
-  acceptHostKey?: boolean
-}): Promise<number> {
-  try {
-    return await invoke<number>('start_browser_port_forward', { request: params })
-  } catch (error) {
-    throw new Error(toInvokeErrorMessage(error))
-  }
-}
-
 export async function prepareBrowserPortForward(params: {
   browserId: string
   sessionId: string
@@ -323,16 +297,6 @@ export async function goForwardBrowserWindow(params: { browserId: string; sessio
   } catch (error) {
     throw new Error(toInvokeErrorMessage(error))
   }
-}
-
-export async function listenToBrowserStateEvents(
-  browserId: string,
-  handler: (payload: BrowserStateEventPayload) => void,
-): Promise<UnlistenFn> {
-  return listen<BrowserStateEventPayload>(BROWSER_STATE_EVENT, (event) => {
-    if (event.payload.browserId !== browserId) return
-    handler(event.payload)
-  })
 }
 
 export async function listenToAllBrowserStateEvents(
