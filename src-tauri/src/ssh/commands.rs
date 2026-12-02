@@ -1,3 +1,4 @@
+use super::pool::{PoolKey, SshSessionPool};
 use super::transport::{self, Connection, Route};
 use super::{failed_result, CommandRunResult, ConnectionTestResult, SshRequest};
 use crate::collection_limits::limits;
@@ -5,6 +6,7 @@ use crate::history::append_history;
 use serde_json::Value;
 use std::io::Read;
 use std::time::{Duration, Instant};
+use tauri::Manager;
 
 pub fn remote_output_limit() -> usize {
     limits().remote.output_bytes
@@ -135,22 +137,68 @@ pub(crate) fn run_ssh_command_sync(app: tauri::AppHandle, payload: SshRequest) -
             false,
         );
     }
-    let result = match route(&app, &payload).and_then(|(route, identity)| {
-        transport::connect(&app, &route).map(|connection| (connection, identity))
-    }) {
-        Ok((connection, identity)) => {
+    let result = match route(&app, &payload) {
+        Ok((route, identity)) => {
             match transport::ensure_vault_unlocked(&app, payload.vault_id.as_deref()) {
                 Ok(()) => {
-                    let mut result = execute(
-                        connection,
-                        &payload.command,
-                        start,
-                        command_timeout(payload.timeout_ms),
-                    );
-                    if result.verified_host_keys.is_some() {
-                        result.host_identity = Some(identity);
+                    let vault_generation = app
+                        .state::<crate::vault::secrets::VaultState>()
+                        .session_generation();
+                    let pool = app.state::<SshSessionPool>();
+                    let pool_key = PoolKey::from_route(&route);
+                    let timeout = command_timeout(payload.timeout_ms);
+
+                    let pooled = pool.take(&pool_key, vault_generation);
+                    let run = if let Some(connection) = pooled {
+                        match execute_with_channel_retry(
+                            &connection,
+                            &payload.command,
+                            start,
+                            timeout,
+                        ) {
+                            Ok((result, reusable)) => {
+                                if reusable {
+                                    pool.put(pool_key, connection, vault_generation);
+                                }
+                                Ok(result)
+                            }
+                            Err(_) => {
+                                // Pooled idle session died before channel opened; dial a fresh one.
+                                drop(connection);
+                                transport::connect(&app, &route).and_then(|fresh| {
+                                    transport::ensure_vault_unlocked(
+                                        &app,
+                                        payload.vault_id.as_deref(),
+                                    )?;
+                                    let (result, reusable) =
+                                        execute_on(&fresh, &payload.command, start, timeout);
+                                    if reusable {
+                                        pool.put(pool_key, fresh, vault_generation);
+                                    }
+                                    Ok(result)
+                                })
+                            }
+                        }
+                    } else {
+                        transport::connect(&app, &route).and_then(|fresh| {
+                            transport::ensure_vault_unlocked(&app, payload.vault_id.as_deref())?;
+                            let (result, reusable) =
+                                execute_on(&fresh, &payload.command, start, timeout);
+                            if reusable {
+                                pool.put(pool_key, fresh, vault_generation);
+                            }
+                            Ok(result)
+                        })
+                    };
+                    match run {
+                        Ok(mut result) => {
+                            if result.verified_host_keys.is_some() {
+                                result.host_identity = Some(identity);
+                            }
+                            result
+                        }
+                        Err(error) => connection_failure(start, error),
                     }
-                    result
                 }
                 Err(error) => connection_failure(start, error),
             }
@@ -171,38 +219,93 @@ pub fn execute(
     start: Instant,
     timeout: Duration,
 ) -> CommandRunResult {
+    execute_on(&connection, command, start, timeout).0
+}
+
+/// Returns `Err(())` only if opening a new channel on a pooled session failed
+/// before any command was sent, allowing a single transparent fresh reconnect.
+fn execute_with_channel_retry(
+    connection: &Connection,
+    command: &str,
+    start: Instant,
+    timeout: Duration,
+) -> Result<(CommandRunResult, bool), ()> {
     if start.elapsed() >= timeout {
-        return failed_result(
-            start,
-            "Command deadline elapsed before execution; no command was sent".into(),
-            "network",
-            "target_timeout_before_execution",
-            "target",
-            false,
+        return Ok((
+            failed_result(
+                start,
+                "Command deadline elapsed before execution; no command was sent".into(),
+                "network",
+                "target_timeout_before_execution",
+                "target",
+                false,
+            ),
+            true,
+        ));
+    }
+    let channel = connection.session.channel_session().map_err(|_| ())?;
+    Ok(execute_channel(
+        connection, channel, command, start, timeout,
+    ))
+}
+
+fn execute_on(
+    connection: &Connection,
+    command: &str,
+    start: Instant,
+    timeout: Duration,
+) -> (CommandRunResult, bool) {
+    if start.elapsed() >= timeout {
+        return (
+            failed_result(
+                start,
+                "Command deadline elapsed before execution; no command was sent".into(),
+                "network",
+                "target_timeout_before_execution",
+                "target",
+                false,
+            ),
+            true,
         );
     }
-    let session = &connection.session;
-    let mut channel = match session.channel_session() {
+    let channel = match connection.session.channel_session() {
         Ok(channel) => channel,
-        Err(error) => return connection_failure(start, error.to_string()),
+        Err(error) => return (connection_failure(start, error.to_string()), false),
     };
+    execute_channel(connection, channel, command, start, timeout)
+}
+
+fn execute_channel(
+    connection: &Connection,
+    mut channel: ssh2::Channel,
+    command: &str,
+    start: Instant,
+    timeout: Duration,
+) -> (CommandRunResult, bool) {
+    let session = &connection.session;
     if start.elapsed() >= timeout {
-        return failed_result(
-            start,
-            "Command deadline elapsed before execution; no command was sent".into(),
-            "network",
-            "target_timeout_before_execution",
-            "target",
+        return (
+            failed_result(
+                start,
+                "Command deadline elapsed before execution; no command was sent".into(),
+                "network",
+                "target_timeout_before_execution",
+                "target",
+                false,
+            ),
             false,
         );
     }
     if channel.exec(command).is_err() {
-        return failed_result(
-            start,
-            "Remote command acceptance is unknown; verify before retrying".into(),
-            "unknown",
-            "remote_state_unknown",
-            "target",
+        return (
+            failed_result(
+                start,
+                "Remote command acceptance is unknown; verify before retrying".into(),
+                "unknown",
+                "remote_state_unknown",
+                "target",
+                false,
+            ),
             false,
         );
     }
@@ -210,14 +313,19 @@ pub fn execute(
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut buffer = [0u8; 8192];
+    const EXEC_POLL_BACKOFF_MS: &[u64] = &[1, 2, 4, 8, 15];
+    let mut backoff = super::pool::AdaptiveBackoff::new(EXEC_POLL_BACKOFF_MS);
     loop {
         if start.elapsed() >= timeout {
-            return failed_result(
-                start,
-                "Remote command outcome is unknown after timeout".into(),
-                "network",
-                "target_timeout",
-                "target",
+            return (
+                failed_result(
+                    start,
+                    "Remote command outcome is unknown after timeout".into(),
+                    "network",
+                    "target_timeout",
+                    "target",
+                    false,
+                ),
                 false,
             );
         }
@@ -232,13 +340,16 @@ pub fn execute(
                 Ok(0) => {}
                 Ok(count) => {
                     if stdout.len() + stderr.len() + count > remote_output_limit() {
-                        return failed_result(
-                            start,
-                            "Remote output limit exceeded; verify the operation before retrying"
-                                .into(),
-                            "unknown",
-                            "output_limit",
-                            "target",
+                        return (
+                            failed_result(
+                                start,
+                                "Remote output limit exceeded; verify the operation before retrying"
+                                    .into(),
+                                "unknown",
+                                "output_limit",
+                                "target",
+                                false,
+                            ),
                             false,
                         );
                     }
@@ -251,12 +362,15 @@ pub fn execute(
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(_) => {
-                    return failed_result(
-                        start,
-                        "Remote command outcome is unknown after disconnect".into(),
-                        "network",
-                        "target_disconnected",
-                        "target",
+                    return (
+                        failed_result(
+                            start,
+                            "Remote command outcome is unknown after disconnect".into(),
+                            "network",
+                            "target_disconnected",
+                            "target",
+                            false,
+                        ),
                         false,
                     )
                 }
@@ -265,26 +379,31 @@ pub fn execute(
         if channel.eof() && !progress {
             break;
         }
-        if !progress {
-            std::thread::sleep(Duration::from_millis(5));
+        if progress {
+            backoff.reset();
+        } else {
+            std::thread::sleep(backoff.next_delay());
         }
     }
     session.set_blocking(true);
     session.set_timeout(3000);
     if channel.wait_close().is_err() {
-        return failed_result(
-            start,
-            "Remote command completion is unknown".into(),
-            "unknown",
-            "remote_state_unknown",
-            "target",
+        return (
+            failed_result(
+                start,
+                "Remote command completion is unknown".into(),
+                "unknown",
+                "remote_state_unknown",
+                "target",
+                false,
+            ),
             false,
         );
     }
     match channel.exit_signal() {
         Ok(signal) if signal.exit_signal.is_none() => {}
-        _ => {
-            return failed_result(
+        _ => return (
+            failed_result(
                 start,
                 "Remote command was signaled or its exit state is unknown; verify before retrying"
                     .into(),
@@ -292,34 +411,41 @@ pub fn execute(
                 "remote_state_unknown",
                 "target",
                 false,
-            )
-        }
+            ),
+            false,
+        ),
     }
     let exit_code = match channel.exit_status() {
         Ok(code) => code,
         Err(_) => {
-            return failed_result(
-                start,
-                "Remote exit status is unknown".into(),
-                "unknown",
-                "remote_state_unknown",
-                "target",
+            return (
+                failed_result(
+                    start,
+                    "Remote exit status is unknown".into(),
+                    "unknown",
+                    "remote_state_unknown",
+                    "target",
+                    false,
+                ),
                 false,
             )
         }
     };
-    CommandRunResult {
-        host_identity: None,
-        verified_host_keys: Some(connection.verified_host_keys.clone()),
-        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
-        exit_code,
-        duration_ms: start.elapsed().as_millis(),
-        error_type: (exit_code != 0).then(|| "command".into()),
-        error_code: (exit_code != 0).then(|| "remote_command_failed".into()),
-        error_source: (exit_code != 0).then(|| "remote".into()),
-        retryable: None,
-    }
+    (
+        CommandRunResult {
+            host_identity: None,
+            verified_host_keys: Some(connection.verified_host_keys.clone()),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            exit_code,
+            duration_ms: start.elapsed().as_millis(),
+            error_type: (exit_code != 0).then(|| "command".into()),
+            error_code: (exit_code != 0).then(|| "remote_command_failed".into()),
+            error_source: (exit_code != 0).then(|| "remote".into()),
+            retryable: None,
+        },
+        true,
+    )
 }
 
 #[cfg(test)]

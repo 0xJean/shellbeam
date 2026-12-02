@@ -80,7 +80,7 @@ pub fn run() {
         .plugin(tauri_plugin_biometry::init())
         .manage(InteractiveSessionState::default())
         .manage(VaultState::default())
-        .manage(SshSessionPool)
+        .manage(SshSessionPool::default())
         .manage(ssh::auth_prompt::AuthPromptState::default())
         .manage(mcp::McpState::default())
         .manage(ai_cli::AiCliState::default())

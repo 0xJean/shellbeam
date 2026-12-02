@@ -251,6 +251,8 @@ pub fn start_counted(
         };
         let _tunnel = connection.tunnel;
         let mut last_keepalive = std::time::Instant::now();
+        const ACCEPT_BACKOFF_MS: &[u64] = &[5, 10, 20, 40];
+        let mut accept_backoff = super::pool::AdaptiveBackoff::new(ACCEPT_BACKOFF_MS);
         while !worker_stop.load(Ordering::Relaxed) {
             if last_keepalive.elapsed() >= Duration::from_secs(5) {
                 if let Err(error) = connection.session.keepalive_send() {
@@ -262,6 +264,7 @@ pub fn start_counted(
             }
             match listener.accept() {
                 Ok((socket, _)) => {
+                    accept_backoff.reset();
                     if active.load(Ordering::Relaxed) >= 16 {
                         continue;
                     }
@@ -336,7 +339,7 @@ pub fn start_counted(
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(5))
+                    thread::sleep(accept_backoff.next_delay())
                 }
                 Err(_) => break,
             }

@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use ssh2::{Session, Sftp};
+use ssh2::Sftp;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager};
@@ -196,7 +196,9 @@ fn emit_sftp_progress(
     );
 }
 
-/// Every SFTP handshake uses the same verified route as terminal/commands.
+/// Every SFTP handshake uses the same verified route as terminal/commands,
+/// reusing healthy pooled SSH sessions when available and transparently
+/// reconnecting once if a pooled idle session was closed by the remote server.
 #[allow(clippy::too_many_arguments)]
 fn checkout_with_sftp(
     app: &tauri::AppHandle,
@@ -214,7 +216,7 @@ fn checkout_with_sftp(
     jump_user: Option<&str>,
 ) -> Result<
     (
-        Session,
+        crate::ssh::PooledSshLease,
         Sftp,
         Option<std::sync::Arc<crate::ssh::transport::TunnelLease>>,
     ),
@@ -237,13 +239,30 @@ fn checkout_with_sftp(
             jump_user,
         )
     };
+    crate::ssh::transport::ensure_vault_unlocked(app, vault_id)?;
+    let vault_generation = app
+        .state::<crate::vault::secrets::VaultState>()
+        .session_generation();
+    let pool = app.state::<crate::ssh::SshSessionPool>();
+    let key = crate::ssh::PoolKey::from_route(&route);
+
+    if let Some(connection) = pool.take(&key, vault_generation) {
+        if let Ok(sftp) = connection.session.sftp() {
+            let tunnel = connection.tunnel.clone();
+            let lease = pool.lease(key, connection, vault_generation);
+            return Ok((lease, sftp, tunnel));
+        }
+    }
+
     let connection = crate::ssh::transport::connect(app, &route)?;
     crate::ssh::transport::ensure_vault_unlocked(app, vault_id)?;
     let sftp = connection
         .session
         .sftp()
         .map_err(|error| sftp_error_from_raw("sftp", "open channel", error.to_string()))?;
-    Ok((connection.session, sftp, connection.tunnel))
+    let tunnel = connection.tunnel.clone();
+    let lease = pool.lease(key, connection, vault_generation);
+    Ok((lease, sftp, tunnel))
 }
 
 #[tauri::command]

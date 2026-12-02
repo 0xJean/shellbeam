@@ -3,7 +3,7 @@ use ssh2::{Channel, Session};
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -820,6 +820,8 @@ fn session_io_loop(
     let mut keepalive = KeepaliveState::new(keepalive_secs, last_activity);
     let dead_threshold = Duration::from_secs(keepalive_secs as u64 * 3 + 10);
     const MAX_KEEPALIVE_FAILURES: u32 = 3;
+    const IDLE_POLL_STEPS_MS: &[u64] = &[2, 4, 8, 16, 25];
+    let mut idle_backoff = super::pool::AdaptiveBackoff::new(IDLE_POLL_STEPS_MS);
 
     loop {
         let mut had_data = false;
@@ -1029,8 +1031,40 @@ fn session_io_loop(
             break;
         }
 
-        if !had_data {
+        if had_data {
+            idle_backoff.reset();
+        } else if !pending_write.is_empty()
+            || write_in_flight
+            || resize_queue.is_in_flight()
+            || keepalive.is_in_flight()
+            || closing_deadline.is_some()
+        {
+            idle_backoff.reset();
             thread::sleep(Duration::from_millis(1));
+        } else {
+            // Wait on command_rx with adaptive backoff so user keystrokes, resizes,
+            // and close commands wake this loop with 0ms latency while idle tabs
+            // drop from 1,000 wakeups/s down to 40 wakeups/s.
+            match command_rx.recv_timeout(idle_backoff.next_delay()) {
+                Ok(SessionCommand::Input(data)) => {
+                    pending_write.extend(data);
+                    idle_backoff.reset();
+                }
+                Ok(SessionCommand::Resize(cols, rows)) => {
+                    resize_queue.enqueue(cols, rows);
+                    idle_backoff.reset();
+                }
+                Ok(SessionCommand::Close) => {
+                    closing_deadline = Some(Instant::now() + CLOSE_FLUSH_BUDGET);
+                    idle_backoff.reset();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    let _ = close_channel_nonblocking(&mut channel);
+                    set_status(&app, &session_id, &status, "closed(-1)".to_string());
+                    return;
+                }
+            }
         }
     }
 }
