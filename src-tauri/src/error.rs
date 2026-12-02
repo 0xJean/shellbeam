@@ -2,16 +2,6 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SftpErrorPayload {
-    pub code: String,
-    pub source: String,
-    pub retryable: bool,
-    pub message: String,
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StandardErrorPayload {
     pub code: String,
     pub source: String,
@@ -27,14 +17,7 @@ pub fn sftp_error_payload(
     message: &str,
     detail: Option<String>,
 ) -> String {
-    let payload = SftpErrorPayload {
-        code: code.to_string(),
-        source: source.to_string(),
-        retryable,
-        message: message.to_string(),
-        detail,
-    };
-    serde_json::to_string(&payload).unwrap_or_else(|_| message.to_string())
+    standard_error_payload(code, source, retryable, message, detail)
 }
 
 pub fn standard_error_payload(

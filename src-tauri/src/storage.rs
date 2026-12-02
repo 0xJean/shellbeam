@@ -161,6 +161,58 @@ pub fn split_by_owner<T: Clone>(
     split
 }
 
+/// Trim the oldest leading entries so `entries.len() <= max_len`.
+pub fn trim_oldest<T>(entries: &mut Vec<T>, max_len: usize) {
+    if entries.len() > max_len {
+        let drop_count = entries.len() - max_len;
+        entries.drain(0..drop_count);
+    }
+}
+
+/// Split a pre-vault global JSON log/history array into per-vault files,
+/// deduplicating by ID, sorting by timestamp, trimming to `max_entries`, and
+/// retiring the legacy global file.
+#[allow(clippy::too_many_arguments)]
+pub fn migrate_legacy_entries<T>(
+    dir: &Path,
+    legacy_file: &str,
+    max_entries: usize,
+    indexes: impl FnOnce() -> Result<Vec<VaultHostIndex>, String>,
+    owner_of: impl Fn(&T, &[VaultHostIndex]) -> String,
+    id_of: impl Fn(&T) -> &str,
+    created_at_of: impl Fn(&T) -> i64,
+) -> Result<(), String>
+where
+    T: Clone + Serialize + serde::de::DeserializeOwned,
+{
+    let legacy_path = dir.join(legacy_file);
+    if !legacy_path.exists() {
+        return Ok(());
+    }
+    let legacy = read_json_or_default::<Vec<T>>(&legacy_path)?;
+    let indexes = indexes()?;
+    let split = split_by_owner(&legacy, |entry| vec![owner_of(entry, &indexes)]);
+    for (vault_id, moved) in split {
+        let path = dir.join(vault_data_file_name(legacy_file, Some(&vault_id)));
+        let mut entries = read_json_or_default::<Vec<T>>(&path)?;
+        for entry in moved {
+            if !entries
+                .iter()
+                .any(|existing| id_of(existing) == id_of(&entry))
+            {
+                entries.push(entry);
+            }
+        }
+        entries.sort_by_key(&created_at_of);
+        trim_oldest(&mut entries, max_entries);
+        write_json_compact(&path, &entries)?;
+    }
+    if legacy_path.exists() {
+        retire_legacy_file(&legacy_path)?;
+    }
+    Ok(())
+}
+
 /// Host index of every local vault, for legacy migrations.
 pub fn load_vault_host_indexes(app: &tauri::AppHandle) -> Result<Vec<VaultHostIndex>, String> {
     let mut indexes = Vec::new();

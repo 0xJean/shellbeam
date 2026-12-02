@@ -41,40 +41,9 @@ static SERVER_STATE: LazyLock<Mutex<ServerRuntimeState>> =
 static CLIENT_ENDPOINT: LazyLock<tokio::sync::Mutex<Option<Endpoint>>> =
     LazyLock::new(|| tokio::sync::Mutex::new(None));
 
-static CUSTOM_RELAY_URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
-
-pub fn get_custom_relay_url() -> Option<String> {
-    CUSTOM_RELAY_URL.lock().ok().and_then(|g| g.clone())
-}
-
-#[allow(dead_code)]
-pub fn set_custom_relay_url(url: Option<String>) -> Result<Option<String>, String> {
-    let cleaned = url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    if let Some(ref u) = cleaned {
-        u.parse::<RelayUrl>()
-            .map_err(|e| format!("Invalid relay URL: {e}"))?;
-    }
-    if let Ok(mut guard) = CUSTOM_RELAY_URL.lock() {
-        *guard = cleaned.clone();
-    }
-    // Drop cached client endpoint so next dial uses the new relay map.
-    RUNTIME.spawn(async {
-        let mut guard = CLIENT_ENDPOINT.lock().await;
-        if let Some(ep) = guard.take() {
-            ep.close().await;
-        }
-    });
-    Ok(cleaned)
-}
-
 fn active_relay_mode(override_url: Option<&str>) -> RelayMode {
     if let Some(raw) = override_url {
         if let Ok(url) = raw.trim().parse::<RelayUrl>() {
-            return RelayMode::custom([url]);
-        }
-    }
-    if let Some(raw) = get_custom_relay_url() {
-        if let Ok(url) = raw.parse::<RelayUrl>() {
             return RelayMode::custom([url]);
         }
     }

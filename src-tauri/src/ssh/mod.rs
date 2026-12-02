@@ -12,7 +12,7 @@ mod ops_smoke;
 mod test_fixture;
 
 pub(crate) use commands::run_ssh_command_sync;
-pub use pool::{PoolKey, PooledSshLease, SshSessionPool};
+pub use pool::{PoolKey, SshSessionPool};
 
 use serde::{Deserialize, Serialize};
 use ssh2::Session;

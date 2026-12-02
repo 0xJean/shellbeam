@@ -86,20 +86,9 @@ fn native_device_name() -> String {
 }
 
 fn device_type() -> &'static str {
-    #[cfg(target_os = "ios")]
-    {
+    if cfg!(any(target_os = "ios", target_os = "android")) {
         "phone"
-    }
-    #[cfg(target_os = "android")]
-    {
-        "phone"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "computer"
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    {
+    } else {
         "computer"
     }
 }

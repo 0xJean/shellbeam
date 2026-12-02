@@ -192,16 +192,22 @@ pub fn companion_status(client: State<'_, CompanionClientHandle>) -> CompanionCo
     client.0.status()
 }
 
+async fn remote_rpc(
+    client: State<'_, CompanionClientHandle>,
+    method: &'static str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let client = Arc::clone(&client.0);
+    tauri::async_runtime::spawn_blocking(move || client.call_rpc(method, params))
+        .await
+        .map_err(|e| format!("Task panicked: {e}"))?
+}
+
 #[tauri::command]
 pub async fn companion_remote_ai_cli_probe(
     client: State<'_, CompanionClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc("ai_cli.probe", serde_json::json!({}))
-    })
-    .await
-    .map_err(|e| format!("Task panicked: {e}"))?
+    remote_rpc(client, "ai_cli.probe", serde_json::json!({})).await
 }
 
 #[tauri::command]
@@ -209,10 +215,7 @@ pub async fn companion_remote_ai_cli_start(
     client: State<'_, CompanionClientHandle>,
     request: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || client.call_rpc("ai_cli.start", request))
-        .await
-        .map_err(|e| format!("Task panicked: {e}"))?
+    remote_rpc(client, "ai_cli.start", request).await
 }
 
 #[tauri::command]
@@ -227,12 +230,7 @@ pub fn companion_remote_ai_cli_cancel(
 pub async fn companion_remote_list_sessions(
     client: State<'_, CompanionClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc("session.list", serde_json::json!({}))
-    })
-    .await
-    .map_err(|e| format!("Task panicked: {e}"))?
+    remote_rpc(client, "session.list", serde_json::json!({})).await
 }
 
 #[tauri::command]
@@ -241,18 +239,12 @@ pub async fn companion_remote_attach_session(
     session_id: String,
     after_seq: Option<u64>,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc(
-            "session.attach",
-            serde_json::json!({
-                "sessionId": session_id,
-                "afterSeq": after_seq.unwrap_or(0),
-            }),
-        )
-    })
+    remote_rpc(
+        client,
+        "session.attach",
+        serde_json::json!({ "sessionId": session_id, "afterSeq": after_seq.unwrap_or(0) }),
+    )
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -260,15 +252,12 @@ pub async fn companion_remote_detach_session(
     client: State<'_, CompanionClientHandle>,
     session_id: String,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc(
-            "session.detach",
-            serde_json::json!({ "sessionId": session_id }),
-        )
-    })
+    remote_rpc(
+        client,
+        "session.detach",
+        serde_json::json!({ "sessionId": session_id }),
+    )
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -277,18 +266,12 @@ pub async fn companion_remote_send_input(
     session_id: String,
     input: String,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc(
-            "session.input",
-            serde_json::json!({
-                "sessionId": session_id,
-                "input": input,
-            }),
-        )
-    })
+    remote_rpc(
+        client,
+        "session.input",
+        serde_json::json!({ "sessionId": session_id, "input": input }),
+    )
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -298,31 +281,19 @@ pub async fn companion_remote_resize_session(
     cols: u32,
     rows: u32,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc(
-            "session.resize",
-            serde_json::json!({
-                "sessionId": session_id,
-                "cols": cols,
-                "rows": rows,
-            }),
-        )
-    })
+    remote_rpc(
+        client,
+        "session.resize",
+        serde_json::json!({ "sessionId": session_id, "cols": cols, "rows": rows }),
+    )
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]
 pub async fn companion_remote_subscribe_ai(
     client: State<'_, CompanionClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc("ai_session.subscribe", serde_json::json!({}))
-    })
-    .await
-    .map_err(|e| format!("Task panicked: {e}"))?
+    remote_rpc(client, "ai_session.subscribe", serde_json::json!({})).await
 }
 
 #[tauri::command]
@@ -334,19 +305,16 @@ pub async fn companion_remote_ai_action(
     message_id: Option<String>,
     mode: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let client = Arc::clone(&client.0);
-    tauri::async_runtime::spawn_blocking(move || {
-        client.call_rpc(
-            "ai_session.action",
-            serde_json::json!({
-                "sessionId": session_id,
-                "action": action,
-                "prompt": prompt,
-                "messageId": message_id,
-                "mode": mode,
-            }),
-        )
-    })
+    remote_rpc(
+        client,
+        "ai_session.action",
+        serde_json::json!({
+            "sessionId": session_id,
+            "action": action,
+            "prompt": prompt,
+            "messageId": message_id,
+            "mode": mode,
+        }),
+    )
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
 }

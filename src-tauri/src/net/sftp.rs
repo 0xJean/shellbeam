@@ -29,7 +29,7 @@ async fn run_file_io<T: Send + 'static>(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SftpRequest {
+pub struct SftpSshTarget {
     host_id: Option<String>,
     vault_id: Option<String>,
     #[serde(default)]
@@ -43,6 +43,13 @@ pub struct SftpRequest {
     jump_host: Option<String>,
     jump_port: Option<u16>,
     jump_user: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpRequest {
+    #[serde(flatten)]
+    target: SftpSshTarget,
     remote_path: String,
     transfer_id: Option<String>,
     follow_symlinks: Option<bool>,
@@ -51,19 +58,8 @@ pub struct SftpRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpUploadRequest {
-    host_id: Option<String>,
-    vault_id: Option<String>,
-    #[serde(default)]
-    host: String,
-    port: u16,
-    username: String,
-    auth_type: String,
-    password: Option<String>,
-    private_key: Option<String>,
-    passphrase: Option<String>,
-    jump_host: Option<String>,
-    jump_port: Option<u16>,
-    jump_user: Option<String>,
+    #[serde(flatten)]
+    target: SftpSshTarget,
     remote_path: String,
     content_b64: String,
     transfer_id: Option<String>,
@@ -72,21 +68,19 @@ pub struct SftpUploadRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpRenameRequest {
-    host_id: Option<String>,
-    vault_id: Option<String>,
-    #[serde(default)]
-    host: String,
-    port: u16,
-    username: String,
-    auth_type: String,
-    password: Option<String>,
-    private_key: Option<String>,
-    passphrase: Option<String>,
-    jump_host: Option<String>,
-    jump_port: Option<u16>,
-    jump_user: Option<String>,
+    #[serde(flatten)]
+    target: SftpSshTarget,
     old_remote_path: String,
     new_remote_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpChmodRequest {
+    #[serde(flatten)]
+    target: SftpSshTarget,
+    remote_path: String,
+    mode: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -102,19 +96,21 @@ struct SftpTransferProgressEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpEntry {
-    path: String,
-    file_name: String,
+    pub path: String,
+    pub file_name: String,
     /// For a symbolic link, whether its target is a directory, so it opens like one.
-    is_dir: bool,
-    size: Option<u64>,
-    modified_at: Option<u64>,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub modified_at: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    is_symlink: bool,
+    pub is_symlink: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    link_target: Option<String>,
+    pub link_target: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    link_broken: bool,
+    pub link_broken: bool,
 }
+
+pub type LocalEntry = SftpEntry;
 
 /// Links resolved per listing; a directory full of links still lists quickly.
 const MAX_RESOLVED_LINKS: usize = 256;
@@ -196,47 +192,45 @@ fn emit_sftp_progress(
     );
 }
 
+fn require_non_empty<'a>(value: &'a str, message: &str) -> Result<&'a str, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(sftp_error_payload(
+            "validation_error",
+            "client",
+            false,
+            message,
+            None,
+        ));
+    }
+    Ok(trimmed)
+}
+
 /// Every SFTP handshake uses the same verified route as terminal/commands,
 /// reusing healthy pooled SSH sessions when available and transparently
 /// reconnecting once if a pooled idle session was closed by the remote server.
-#[allow(clippy::too_many_arguments)]
-fn checkout_with_sftp(
+/// Always drops the SFTP channel before returning the SSH lease to the pool.
+fn with_sftp<T>(
     app: &tauri::AppHandle,
-    host_id: Option<&str>,
-    vault_id: Option<&str>,
-    host: &str,
-    port: u16,
-    username: &str,
-    auth_type: &str,
-    password: Option<&str>,
-    private_key: Option<&str>,
-    passphrase: Option<&str>,
-    jump_host: Option<&str>,
-    jump_port: Option<u16>,
-    jump_user: Option<&str>,
-) -> Result<
-    (
-        crate::ssh::PooledSshLease,
-        Sftp,
-        Option<std::sync::Arc<crate::ssh::transport::TunnelLease>>,
-    ),
-    String,
-> {
-    let route = if let (Some(host_id), Some(vault_id)) = (host_id, vault_id) {
+    target: &SftpSshTarget,
+    op: impl FnOnce(&Sftp) -> Result<T, String>,
+) -> Result<T, String> {
+    let vault_id = target.vault_id.as_deref();
+    let route = if let (Some(host_id), Some(vault_id)) = (target.host_id.as_deref(), vault_id) {
         crate::ssh::transport::resolve_host_route(app, vault_id, host_id)?
     } else {
         crate::ssh::transport::legacy_route(
             vault_id,
-            host,
-            port,
-            username,
-            auth_type,
-            password,
-            private_key,
-            passphrase,
-            jump_host,
-            jump_port,
-            jump_user,
+            &target.host,
+            target.port,
+            &target.username,
+            &target.auth_type,
+            target.password.as_deref(),
+            target.private_key.as_deref(),
+            target.passphrase.as_deref(),
+            target.jump_host.as_deref(),
+            target.jump_port,
+            target.jump_user.as_deref(),
         )
     };
     crate::ssh::transport::ensure_vault_unlocked(app, vault_id)?;
@@ -246,23 +240,31 @@ fn checkout_with_sftp(
     let pool = app.state::<crate::ssh::SshSessionPool>();
     let key = crate::ssh::PoolKey::from_route(&route);
 
-    if let Some(connection) = pool.take(&key, vault_generation) {
-        if let Ok(sftp) = connection.session.sftp() {
+    let (lease, sftp, jump_tunnel) = if let Some((sftp, lease, tunnel)) =
+        pool.take(&key, vault_generation).and_then(|connection| {
+            let sftp = connection.session.sftp().ok()?;
             let tunnel = connection.tunnel.clone();
-            let lease = pool.lease(key, connection, vault_generation);
-            return Ok((lease, sftp, tunnel));
-        }
-    }
+            let lease = pool.lease(key.clone(), connection, vault_generation);
+            Some((sftp, lease, tunnel))
+        }) {
+        (lease, sftp, tunnel)
+    } else {
+        let connection = crate::ssh::transport::connect(app, &route)?;
+        crate::ssh::transport::ensure_vault_unlocked(app, vault_id)?;
+        let sftp = connection
+            .session
+            .sftp()
+            .map_err(|error| sftp_error_from_raw("sftp", "open channel", error.to_string()))?;
+        let tunnel = connection.tunnel.clone();
+        let lease = pool.lease(key, connection, vault_generation);
+        (lease, sftp, tunnel)
+    };
 
-    let connection = crate::ssh::transport::connect(app, &route)?;
-    crate::ssh::transport::ensure_vault_unlocked(app, vault_id)?;
-    let sftp = connection
-        .session
-        .sftp()
-        .map_err(|error| sftp_error_from_raw("sftp", "open channel", error.to_string()))?;
-    let tunnel = connection.tunnel.clone();
-    let lease = pool.lease(key, connection, vault_generation);
-    Ok((lease, sftp, tunnel))
+    let result = op(&sftp);
+    drop(sftp);
+    drop(lease);
+    drop(jump_tunnel);
+    result
 }
 
 #[tauri::command]
@@ -270,47 +272,19 @@ pub async fn sftp_stat_path(
     app: tauri::AppHandle,
     payload: SftpRequest,
 ) -> Result<SftpPathState, String> {
-    run_file_io(move || sftp_stat_path_blocking(app, payload)).await
-}
-
-fn sftp_stat_path_blocking(
-    app: tauri::AppHandle,
-    payload: SftpRequest,
-) -> Result<SftpPathState, String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-    let path = Path::new(payload.remote_path.trim());
-    let result = observed_path_state(if payload.follow_symlinks.unwrap_or(false) {
-        sftp.stat(path)
-    } else {
-        sftp.lstat(path)
-    });
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        let follow = payload.follow_symlinks.unwrap_or(false);
+        with_sftp(&app, &payload.target, |sftp| {
+            let path = Path::new(remote);
+            observed_path_state(if follow {
+                sftp.stat(path)
+            } else {
+                sftp.lstat(path)
+            })
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -318,113 +292,68 @@ pub async fn sftp_list_dir(
     app: tauri::AppHandle,
     payload: SftpRequest,
 ) -> Result<Vec<SftpEntry>, String> {
-    run_file_io(move || sftp_list_dir_blocking(app, payload)).await
-}
+    run_file_io(move || {
+        with_sftp(&app, &payload.target, |sftp| {
+            let remote_path = match payload.remote_path.trim() {
+                "" => "/",
+                trimmed => trimmed,
+            };
+            let items = sftp
+                .readdir(Path::new(remote_path))
+                .map_err(|err| sftp_error_from_raw("sftp", "list directory", err.to_string()))?;
 
-fn sftp_list_dir_blocking(
-    app: tauri::AppHandle,
-    payload: SftpRequest,
-) -> Result<Vec<SftpEntry>, String> {
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = (|| -> Result<Vec<SftpEntry>, String> {
-        let remote_path = if payload.remote_path.trim().is_empty() {
-            "/"
-        } else {
-            payload.remote_path.trim()
-        };
-        let items = sftp
-            .readdir(Path::new(remote_path))
-            .map_err(|err| sftp_error_from_raw("sftp", "list directory", err.to_string()))?;
-
-        let mut resolved = 0usize;
-        let mut entries = items
-            .into_iter()
-            .map(|(path, stat)| {
-                let perm = stat.perm.unwrap_or_default();
-                let is_symlink = (perm & S_IFMT) == S_IFLNK;
-                let mut entry = SftpEntry {
-                    path: path.to_string_lossy().to_string(),
-                    file_name: file_name_from_path(&path),
-                    is_dir: (perm & S_IFMT) == S_IFDIR,
-                    size: stat.size,
-                    modified_at: stat.mtime,
-                    is_symlink,
-                    link_target: None,
-                    link_broken: false,
-                };
-                if is_symlink && resolved < MAX_RESOLVED_LINKS {
-                    resolved += 1;
-                    entry.link_target = sftp
-                        .readlink(&path)
-                        .ok()
-                        .map(|target| target.to_string_lossy().to_string());
-                    match sftp.stat(&path) {
-                        Ok(target) => {
-                            entry.is_dir = target.perm.unwrap_or_default() & S_IFMT == S_IFDIR;
+            let mut resolved = 0usize;
+            let mut entries = items
+                .into_iter()
+                .map(|(path, stat)| {
+                    let perm = stat.perm.unwrap_or_default();
+                    let is_symlink = (perm & S_IFMT) == S_IFLNK;
+                    let mut entry = SftpEntry {
+                        path: path.to_string_lossy().to_string(),
+                        file_name: file_name_from_path(&path),
+                        is_dir: (perm & S_IFMT) == S_IFDIR,
+                        size: stat.size,
+                        modified_at: stat.mtime,
+                        is_symlink,
+                        link_target: None,
+                        link_broken: false,
+                    };
+                    if is_symlink && resolved < MAX_RESOLVED_LINKS {
+                        resolved += 1;
+                        entry.link_target = sftp
+                            .readlink(&path)
+                            .ok()
+                            .map(|target| target.to_string_lossy().to_string());
+                        match sftp.stat(&path) {
+                            Ok(target) => {
+                                entry.is_dir = target.perm.unwrap_or_default() & S_IFMT == S_IFDIR;
+                            }
+                            Err(_) => entry.link_broken = true,
                         }
-                        Err(_) => entry.link_broken = true,
                     }
-                }
-                entry
-            })
-            .filter(|entry| !matches!(entry.file_name.as_str(), "" | "." | ".."))
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|a| a.file_name.to_lowercase());
-        Ok(entries)
-    })();
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+                    entry
+                })
+                .filter(|entry| !matches!(entry.file_name.as_str(), "" | "." | ".."))
+                .collect::<Vec<_>>();
+            entries.sort_by_key(|a| a.file_name.to_lowercase());
+            Ok(entries)
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn sftp_home_dir(app: tauri::AppHandle, payload: SftpRequest) -> Result<String, String> {
-    run_file_io(move || sftp_home_dir_blocking(app, payload)).await
-}
-
-fn sftp_home_dir_blocking(app: tauri::AppHandle, payload: SftpRequest) -> Result<String, String> {
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = sftp
-        .realpath(Path::new("."))
-        .map(|path| path.to_string_lossy().to_string())
-        .map_err(|err| sftp_error_from_raw("sftp", "resolve home directory", err.to_string()));
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    run_file_io(move || {
+        with_sftp(&app, &payload.target, |sftp| {
+            sftp.realpath(Path::new("."))
+                .map(|path| path.to_string_lossy().to_string())
+                .map_err(|err| {
+                    sftp_error_from_raw("sftp", "resolve home directory", err.to_string())
+                })
+        })
+    })
+    .await
 }
 
 // The legacy renderer transfer API returns base64 in one response. Bound
@@ -461,94 +390,61 @@ pub async fn sftp_download_file(
     app: tauri::AppHandle,
     payload: SftpRequest,
 ) -> Result<SftpFileData, String> {
-    run_file_io(move || sftp_download_file_blocking(app, payload)).await
-}
-
-fn sftp_download_file_blocking(
-    app: tauri::AppHandle,
-    payload: SftpRequest,
-) -> Result<SftpFileData, String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let transfer_id = payload
-        .transfer_id
-        .clone()
-        .unwrap_or_else(|| format!("download-{}", Uuid::new_v4()));
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = (|| -> Result<SftpFileData, String> {
-        let remote_path = Path::new(payload.remote_path.trim());
-        let total_size = sftp.stat(remote_path).ok().and_then(|stat| stat.size);
-        let mut remote_file = sftp
-            .open(remote_path)
-            .map_err(|err| sftp_error_from_raw("sftp", "open remote file", err.to_string()))?;
-        emit_sftp_progress(
-            &app,
-            &transfer_id,
-            "download_start",
-            0,
-            total_size,
-            "Download started",
-        );
-        if total_size.is_some_and(|size| size > MAX_BUFFERED_DOWNLOAD as u64) {
-            return Err("SFTP_DOWNLOAD_LIMIT: buffered downloads are limited to 64 MiB".into());
-        }
-        let content = read_download(
-            &mut remote_file,
-            MAX_BUFFERED_DOWNLOAD,
-            std::time::Instant::now() + std::time::Duration::from_secs(90),
-            |processed| {
-                emit_sftp_progress(
-                    &app,
-                    &transfer_id,
-                    "download_progress",
-                    processed,
-                    total_size,
-                    "Downloading",
-                );
-            },
-        )?;
-        let processed = content.len() as u64;
-        emit_sftp_progress(
-            &app,
-            &transfer_id,
-            "download_done",
-            processed,
-            total_size,
-            "Download completed",
-        );
-        Ok(SftpFileData {
-            path: payload.remote_path.trim().to_string(),
-            content_b64: BASE64_STANDARD.encode(&content),
-            size_bytes: content.len(),
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        let transfer_id = payload
+            .transfer_id
+            .clone()
+            .unwrap_or_else(|| format!("download-{}", Uuid::new_v4()));
+        with_sftp(&app, &payload.target, |sftp| {
+            let remote_path = Path::new(remote);
+            let total_size = sftp.stat(remote_path).ok().and_then(|stat| stat.size);
+            let mut remote_file = sftp
+                .open(remote_path)
+                .map_err(|err| sftp_error_from_raw("sftp", "open remote file", err.to_string()))?;
+            emit_sftp_progress(
+                &app,
+                &transfer_id,
+                "download_start",
+                0,
+                total_size,
+                "Download started",
+            );
+            if total_size.is_some_and(|size| size > MAX_BUFFERED_DOWNLOAD as u64) {
+                return Err("SFTP_DOWNLOAD_LIMIT: buffered downloads are limited to 64 MiB".into());
+            }
+            let content = read_download(
+                &mut remote_file,
+                MAX_BUFFERED_DOWNLOAD,
+                std::time::Instant::now() + std::time::Duration::from_secs(90),
+                |processed| {
+                    emit_sftp_progress(
+                        &app,
+                        &transfer_id,
+                        "download_progress",
+                        processed,
+                        total_size,
+                        "Downloading",
+                    );
+                },
+            )?;
+            let processed = content.len() as u64;
+            emit_sftp_progress(
+                &app,
+                &transfer_id,
+                "download_done",
+                processed,
+                total_size,
+                "Download completed",
+            );
+            Ok(SftpFileData {
+                path: remote.to_string(),
+                content_b64: BASE64_STANDARD.encode(&content),
+                size_bytes: content.len(),
+            })
         })
-    })();
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    })
+    .await
 }
 
 #[tauri::command]
@@ -556,141 +452,81 @@ pub async fn sftp_upload_file(
     app: tauri::AppHandle,
     payload: SftpUploadRequest,
 ) -> Result<(), String> {
-    run_file_io(move || sftp_upload_file_blocking(app, payload)).await
-}
-
-fn sftp_upload_file_blocking(
-    app: tauri::AppHandle,
-    payload: SftpUploadRequest,
-) -> Result<(), String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let transfer_id = payload
-        .transfer_id
-        .clone()
-        .unwrap_or_else(|| format!("upload-{}", Uuid::new_v4()));
-    let content = BASE64_STANDARD
-        .decode(payload.content_b64)
-        .map_err(|err| sftp_error_from_raw("client", "decode upload content", err.to_string()))?;
-    let total_size = content.len() as u64;
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = (|| -> Result<(), String> {
-        emit_sftp_progress(
-            &app,
-            &transfer_id,
-            "upload_start",
-            0,
-            Some(total_size),
-            "Upload started",
-        );
-        let mut remote_file = sftp
-            .create(Path::new(payload.remote_path.trim()))
-            .map_err(|err| sftp_error_from_raw("sftp", "create remote file", err.to_string()))?;
-        let chunk_size = 64 * 1024;
-        let mut processed = 0u64;
-        for chunk in content.chunks(chunk_size) {
-            remote_file
-                .write_all(chunk)
-                .map_err(|err| sftp_error_from_raw("sftp", "write remote file", err.to_string()))?;
-            processed += chunk.len() as u64;
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        let transfer_id = payload
+            .transfer_id
+            .clone()
+            .unwrap_or_else(|| format!("upload-{}", Uuid::new_v4()));
+        let content = BASE64_STANDARD
+            .decode(&payload.content_b64)
+            .map_err(|err| {
+                sftp_error_from_raw("client", "decode upload content", err.to_string())
+            })?;
+        let total_size = content.len() as u64;
+        with_sftp(&app, &payload.target, |sftp| {
             emit_sftp_progress(
                 &app,
                 &transfer_id,
-                "upload_progress",
+                "upload_start",
+                0,
+                Some(total_size),
+                "Upload started",
+            );
+            let mut remote_file = sftp.create(Path::new(remote)).map_err(|err| {
+                sftp_error_from_raw("sftp", "create remote file", err.to_string())
+            })?;
+            let mut processed = 0u64;
+            for chunk in content.chunks(64 * 1024) {
+                remote_file.write_all(chunk).map_err(|err| {
+                    sftp_error_from_raw("sftp", "write remote file", err.to_string())
+                })?;
+                processed += chunk.len() as u64;
+                emit_sftp_progress(
+                    &app,
+                    &transfer_id,
+                    "upload_progress",
+                    processed,
+                    Some(total_size),
+                    "Uploading",
+                );
+            }
+            remote_file
+                .flush()
+                .map_err(|err| sftp_error_from_raw("sftp", "flush remote file", err.to_string()))?;
+            emit_sftp_progress(
+                &app,
+                &transfer_id,
+                "upload_done",
                 processed,
                 Some(total_size),
-                "Uploading",
+                "Upload completed",
             );
-        }
-        remote_file
-            .flush()
-            .map_err(|err| sftp_error_from_raw("sftp", "flush remote file", err.to_string()))?;
-        emit_sftp_progress(
-            &app,
-            &transfer_id,
-            "upload_done",
-            processed,
-            Some(total_size),
-            "Upload completed",
-        );
-        Ok(())
-    })();
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+            Ok(())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn sftp_delete_path(app: tauri::AppHandle, payload: SftpRequest) -> Result<(), String> {
-    run_file_io(move || sftp_delete_path_blocking(app, payload)).await
-}
-
-fn sftp_delete_path_blocking(app: tauri::AppHandle, payload: SftpRequest) -> Result<(), String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let target = Path::new(payload.remote_path.trim());
-    let result = match sftp.unlink(target) {
-        Ok(_) => Ok(()),
-        Err(file_err) => sftp.rmdir(target).map_err(|dir_err| {
-            sftp_error_from_raw(
-                "sftp",
-                "delete path",
-                format!("Delete path failed (file: {file_err}; dir: {dir_err})"),
-            )
-        }),
-    };
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        with_sftp(&app, &payload.target, |sftp| {
+            let target = Path::new(remote);
+            match sftp.unlink(target) {
+                Ok(_) => Ok(()),
+                Err(file_err) => sftp.rmdir(target).map_err(|dir_err| {
+                    sftp_error_from_raw(
+                        "sftp",
+                        "delete path",
+                        format!("Delete path failed (file: {file_err}; dir: {dir_err})"),
+                    )
+                }),
+            }
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -698,137 +534,49 @@ pub async fn sftp_rename_path(
     app: tauri::AppHandle,
     payload: SftpRenameRequest,
 ) -> Result<(), String> {
-    run_file_io(move || sftp_rename_path_blocking(app, payload)).await
-}
-
-fn sftp_rename_path_blocking(
-    app: tauri::AppHandle,
-    payload: SftpRenameRequest,
-) -> Result<(), String> {
-    if payload.old_remote_path.trim().is_empty() || payload.new_remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
+    run_file_io(move || {
+        let old_path = require_non_empty(
+            &payload.old_remote_path,
             "oldRemotePath and newRemotePath are required",
-            None,
-        ));
-    }
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = sftp
-        .rename(
-            Path::new(payload.old_remote_path.trim()),
-            Path::new(payload.new_remote_path.trim()),
-            None,
-        )
-        .map_err(|err| sftp_error_from_raw("sftp", "rename path", err.to_string()));
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+        )?;
+        let new_path = require_non_empty(
+            &payload.new_remote_path,
+            "oldRemotePath and newRemotePath are required",
+        )?;
+        with_sftp(&app, &payload.target, |sftp| {
+            sftp.rename(Path::new(old_path), Path::new(new_path), None)
+                .map_err(|err| sftp_error_from_raw("sftp", "rename path", err.to_string()))
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn sftp_create_dir(app: tauri::AppHandle, payload: SftpRequest) -> Result<(), String> {
-    run_file_io(move || sftp_create_dir_blocking(app, payload)).await
-}
-
-fn sftp_create_dir_blocking(app: tauri::AppHandle, payload: SftpRequest) -> Result<(), String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = sftp
-        .mkdir(Path::new(payload.remote_path.trim()), 0o755)
-        .map_err(|err| sftp_error_from_raw("sftp", "create directory", err.to_string()));
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        with_sftp(&app, &payload.target, |sftp| {
+            sftp.mkdir(Path::new(remote), 0o755)
+                .map_err(|err| sftp_error_from_raw("sftp", "create directory", err.to_string()))
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn sftp_create_file(app: tauri::AppHandle, payload: SftpRequest) -> Result<(), String> {
-    run_file_io(move || sftp_create_file_blocking(app, payload)).await
-}
-
-fn sftp_create_file_blocking(app: tauri::AppHandle, payload: SftpRequest) -> Result<(), String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = (|| -> Result<(), String> {
-        let mut remote_file = sftp
-            .create(Path::new(payload.remote_path.trim()))
-            .map_err(|err| sftp_error_from_raw("sftp", "create remote file", err.to_string()))?;
-        remote_file
-            .flush()
-            .map_err(|err| sftp_error_from_raw("sftp", "flush remote file", err.to_string()))
-    })();
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        with_sftp(&app, &payload.target, |sftp| {
+            let mut remote_file = sftp.create(Path::new(remote)).map_err(|err| {
+                sftp_error_from_raw("sftp", "create remote file", err.to_string())
+            })?;
+            remote_file
+                .flush()
+                .map_err(|err| sftp_error_from_raw("sftp", "flush remote file", err.to_string()))
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -836,146 +584,45 @@ pub async fn sftp_write_file(
     app: tauri::AppHandle,
     payload: SftpUploadRequest,
 ) -> Result<(), String> {
-    run_file_io(move || sftp_write_file_blocking(app, payload)).await
-}
-
-fn sftp_write_file_blocking(
-    app: tauri::AppHandle,
-    payload: SftpUploadRequest,
-) -> Result<(), String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let content = BASE64_STANDARD
-        .decode(payload.content_b64)
-        .map_err(|err| sftp_error_from_raw("client", "decode file content", err.to_string()))?;
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = (|| -> Result<(), String> {
-        let mut remote_file =
-            sftp.create(Path::new(payload.remote_path.trim()))
-                .map_err(|err| {
-                    sftp_error_from_raw("sftp", "open remote file for write", err.to_string())
-                })?;
-        remote_file
-            .write_all(&content)
-            .map_err(|err| sftp_error_from_raw("sftp", "write remote file", err.to_string()))?;
-        remote_file
-            .flush()
-            .map_err(|err| sftp_error_from_raw("sftp", "flush remote file", err.to_string()))
-    })();
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SftpChmodRequest {
-    host_id: Option<String>,
-    vault_id: Option<String>,
-    #[serde(default)]
-    host: String,
-    port: u16,
-    username: String,
-    auth_type: String,
-    password: Option<String>,
-    private_key: Option<String>,
-    passphrase: Option<String>,
-    jump_host: Option<String>,
-    jump_port: Option<u16>,
-    jump_user: Option<String>,
-    remote_path: String,
-    mode: u32,
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        let content = BASE64_STANDARD
+            .decode(&payload.content_b64)
+            .map_err(|err| sftp_error_from_raw("client", "decode file content", err.to_string()))?;
+        with_sftp(&app, &payload.target, |sftp| {
+            let mut remote_file = sftp.create(Path::new(remote)).map_err(|err| {
+                sftp_error_from_raw("sftp", "open remote file for write", err.to_string())
+            })?;
+            remote_file
+                .write_all(&content)
+                .map_err(|err| sftp_error_from_raw("sftp", "write remote file", err.to_string()))?;
+            remote_file
+                .flush()
+                .map_err(|err| sftp_error_from_raw("sftp", "flush remote file", err.to_string()))
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn sftp_chmod(app: tauri::AppHandle, payload: SftpChmodRequest) -> Result<(), String> {
-    run_file_io(move || sftp_chmod_blocking(app, payload)).await
-}
-
-fn sftp_chmod_blocking(app: tauri::AppHandle, payload: SftpChmodRequest) -> Result<(), String> {
-    if payload.remote_path.trim().is_empty() {
-        return Err(sftp_error_payload(
-            "validation_error",
-            "client",
-            false,
-            "remotePath is required",
-            None,
-        ));
-    }
-    let (session, sftp, jump_tunnel) = checkout_with_sftp(
-        &app,
-        payload.host_id.as_deref(),
-        payload.vault_id.as_deref(),
-        &payload.host,
-        payload.port,
-        &payload.username,
-        &payload.auth_type,
-        payload.password.as_deref(),
-        payload.private_key.as_deref(),
-        payload.passphrase.as_deref(),
-        payload.jump_host.as_deref(),
-        payload.jump_port,
-        payload.jump_user.as_deref(),
-    )?;
-
-    let result = (|| -> Result<(), String> {
-        let path = Path::new(payload.remote_path.trim());
-        let mut stat = sftp
-            .stat(path)
-            .map_err(|err| sftp_error_from_raw("sftp", "stat path", err.to_string()))?;
-        stat.perm = Some(payload.mode);
-        sftp.setstat(path, stat)
-            .map_err(|err| sftp_error_from_raw("sftp", "chmod", err.to_string()))
-    })();
-
-    drop(sftp);
-    drop(session);
-    drop(jump_tunnel);
-    result
+    run_file_io(move || {
+        let remote = require_non_empty(&payload.remote_path, "remotePath is required")?;
+        let mode = payload.mode;
+        with_sftp(&app, &payload.target, |sftp| {
+            let path = Path::new(remote);
+            let mut stat = sftp
+                .stat(path)
+                .map_err(|err| sftp_error_from_raw("sftp", "stat path", err.to_string()))?;
+            stat.perm = Some(mode);
+            sftp.setstat(path, stat)
+                .map_err(|err| sftp_error_from_raw("sftp", "chmod", err.to_string()))
+        })
+    })
+    .await
 }
 
 // --- Local filesystem commands ---
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalEntry {
-    pub path: String,
-    pub file_name: String,
-    /// For a symbolic link, whether its target is a directory, so it opens like one.
-    pub is_dir: bool,
-    pub size: Option<u64>,
-    pub modified_at: Option<u64>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub is_symlink: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link_target: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub link_broken: bool,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1203,6 +850,48 @@ mod bounded_download_tests {
         .unwrap();
         assert_eq!(unknown.is_file, None);
         assert_eq!(unknown.permissions, None);
+    }
+    #[test]
+    fn flattened_sftp_requests_preserve_camel_case_ipc_schema() {
+        let base = serde_json::json!({
+            "hostId": "h1",
+            "vaultId": "v1",
+            "host": "10.0.0.1",
+            "port": 22,
+            "username": "ops",
+            "authType": "password",
+            "password": "pw",
+            "jumpHost": "bastion",
+            "jumpPort": 2222,
+            "jumpUser": "jump",
+        });
+        let mut req_val = base.clone();
+        req_val["remotePath"] = serde_json::json!("/etc/hosts");
+        req_val["followSymlinks"] = serde_json::json!(true);
+        let req: SftpRequest = serde_json::from_value(req_val).unwrap();
+        assert_eq!(req.target.host, "10.0.0.1");
+        assert_eq!(req.target.jump_port, Some(2222));
+        assert_eq!(req.remote_path, "/etc/hosts");
+        assert_eq!(req.follow_symlinks, Some(true));
+
+        let mut up_val = base.clone();
+        up_val["remotePath"] = serde_json::json!("/tmp/a");
+        up_val["contentB64"] = serde_json::json!("YQ==");
+        let up: SftpUploadRequest = serde_json::from_value(up_val).unwrap();
+        assert_eq!(up.content_b64, "YQ==");
+
+        let mut ren_val = base.clone();
+        ren_val["oldRemotePath"] = serde_json::json!("/a");
+        ren_val["newRemotePath"] = serde_json::json!("/b");
+        let ren: SftpRenameRequest = serde_json::from_value(ren_val).unwrap();
+        assert_eq!(ren.old_remote_path, "/a");
+        assert_eq!(ren.new_remote_path, "/b");
+
+        let mut ch_val = base;
+        ch_val["remotePath"] = serde_json::json!("/a");
+        ch_val["mode"] = serde_json::json!(0o644);
+        let ch: SftpChmodRequest = serde_json::from_value(ch_val).unwrap();
+        assert_eq!(ch.mode, 0o644);
     }
 }
 

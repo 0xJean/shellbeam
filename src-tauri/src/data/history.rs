@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::ssh::{CommandRunResult, SshRequest};
 use crate::storage::{
-    app_data_dir, legacy_entry_owner, load_vault_host_indexes, now_unix_ms, read_json_or_default,
-    retire_legacy_file, split_by_owner, vault_data_file_name, write_json_compact, VaultHostIndex,
+    app_data_dir, legacy_entry_owner, load_vault_host_indexes, migrate_legacy_entries, now_unix_ms,
+    read_json_or_default, trim_oldest, vault_data_file_name, write_json_compact, VaultHostIndex,
     HISTORY_FILE, MAX_HISTORY_ENTRIES,
 };
 
@@ -51,42 +51,19 @@ fn migrate_legacy_in(
     dir: &Path,
     indexes: impl FnOnce() -> Result<Vec<VaultHostIndex>, String>,
 ) -> Result<(), String> {
-    let legacy_path = dir.join(HISTORY_FILE);
-    if !legacy_path.exists() {
-        return Ok(());
-    }
-    let legacy = read_json_or_default::<Vec<CommandHistoryEntry>>(&legacy_path)?;
-    let indexes = indexes()?;
-    let split = split_by_owner(&legacy, |entry| {
-        vec![legacy_entry_owner(
-            entry.host_id.as_deref(),
-            &entry.host,
-            &indexes,
-        )]
-    });
-    for (vault_id, moved) in split {
-        let path = history_path(dir, Some(&vault_id));
-        let mut history = read_json_or_default::<Vec<CommandHistoryEntry>>(&path)?;
-        for entry in moved {
-            if !history.iter().any(|existing| existing.id == entry.id) {
-                history.push(entry);
-            }
-        }
-        history.sort_by_key(|entry| entry.created_at);
-        trim_history(&mut history);
-        write_json_compact(&path, &history)?;
-    }
-    if legacy_path.exists() {
-        retire_legacy_file(&legacy_path)?;
-    }
-    Ok(())
+    migrate_legacy_entries::<CommandHistoryEntry>(
+        dir,
+        HISTORY_FILE,
+        MAX_HISTORY_ENTRIES,
+        indexes,
+        |entry, idx| legacy_entry_owner(entry.host_id.as_deref(), &entry.host, idx),
+        |entry| &entry.id,
+        |entry| entry.created_at,
+    )
 }
 
 fn trim_history(history: &mut Vec<CommandHistoryEntry>) {
-    if history.len() > MAX_HISTORY_ENTRIES {
-        let drop_count = history.len() - MAX_HISTORY_ENTRIES;
-        history.drain(0..drop_count);
-    }
+    trim_oldest(history, MAX_HISTORY_ENTRIES);
 }
 
 /// Caller holds HISTORY_FILE_LOCK.

@@ -297,20 +297,7 @@ fn table_order(name: &str) -> u8 {
     }
 }
 
-fn table_columns(db: &Connection, table: &str) -> Result<BTreeSet<String>, String> {
-    let mut stmt = db
-        .prepare(&format!("PRAGMA table_info({})", quote_ident(table)))
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| err.to_string())?;
-    rows.collect::<Result<_, _>>()
-        .map_err(|err| err.to_string())
-}
-
-fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
+use crate::data::sqlite_pool::{quote_ident, table_columns};
 
 /// Every observation key of this Vault starts with this exact text; see
 /// `data::server_monitor::scoped_host_key`. The closing quote and comma stop a

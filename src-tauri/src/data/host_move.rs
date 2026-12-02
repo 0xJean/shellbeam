@@ -413,20 +413,7 @@ enum RowPass {
     Apply,
 }
 
-fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-fn table_columns(db: &Connection, table: &str) -> Result<BTreeSet<String>, String> {
-    let mut stmt = db
-        .prepare(&format!("PRAGMA table_info({})", quote_ident(table)))
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| err.to_string())?;
-    rows.collect::<Result<_, _>>()
-        .map_err(|err| err.to_string())
-}
+use super::sqlite_pool::{quote_ident, table_columns};
 
 /// Count or re-scope every per-host row of the moving hosts in one database:
 /// tables with `vault_id` + `host_id` change Vault (and a JSON `body` whose

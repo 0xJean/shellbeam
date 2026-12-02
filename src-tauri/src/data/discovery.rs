@@ -81,34 +81,40 @@ mod desktop {
         fullname.split('.').next().unwrap_or(fullname).to_string()
     }
 
-    pub fn discover_devices() -> Result<Vec<DiscoveredDevice>, String> {
-        // Always use a fresh daemon to avoid stale cache
+    fn open_browse_daemon() -> Result<(ServiceDaemon, mdns_sd::Receiver<ServiceEvent>), String> {
         let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon: {e}"))?;
         let receiver = daemon
             .browse(SHELLBEAM_SERVICE_TYPE)
             .map_err(|e| format!("mDNS browse: {e}"))?;
+        Ok((daemon, receiver))
+    }
+
+    fn resolved_to_device(resolved: &mdns_sd::ResolvedService) -> Option<DiscoveredDevice> {
+        let host = best_lan_ipv4(&resolved.addresses)?;
+        let device_type = resolved
+            .get_properties()
+            .get_property_val_str("dt")
+            .unwrap_or("computer")
+            .to_string();
+        Some(DiscoveredDevice {
+            name: instance_name_from_fullname(&resolved.fullname),
+            host,
+            port: resolved.port,
+            device_type,
+        })
+    }
+
+    pub fn discover_devices() -> Result<Vec<DiscoveredDevice>, String> {
+        // Always use a fresh daemon to avoid stale cache
+        let (daemon, receiver) = open_browse_daemon()?;
         let mut devices: HashMap<String, DiscoveredDevice> = HashMap::new();
         let deadline = std::time::Instant::now() + Duration::from_secs(4);
         while std::time::Instant::now() < deadline {
             if let Ok(ServiceEvent::ServiceResolved(resolved)) =
                 receiver.recv_timeout(Duration::from_millis(500))
             {
-                if let Some(addr) = best_lan_ipv4(&resolved.addresses) {
-                    let name = instance_name_from_fullname(&resolved.fullname);
-                    let dt = resolved
-                        .get_properties()
-                        .get_property_val_str("dt")
-                        .unwrap_or("computer")
-                        .to_string();
-                    devices.insert(
-                        format!("{}:{}", addr, resolved.port),
-                        DiscoveredDevice {
-                            name,
-                            host: addr,
-                            port: resolved.port,
-                            device_type: dt,
-                        },
-                    );
+                if let Some(device) = resolved_to_device(&resolved) {
+                    devices.insert(format!("{}:{}", device.host, device.port), device);
                 }
             }
         }
@@ -128,10 +134,7 @@ mod desktop {
         // resolved records internally, and stop_browse doesn't flush that cache.
         // A fresh daemon has no cache, so it will always re-query the network.
         log::info!("[discover] creating fresh daemon for browse");
-        let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon: {e}"))?;
-        let receiver = daemon
-            .browse(SHELLBEAM_SERVICE_TYPE)
-            .map_err(|e| format!("mDNS browse: {e}"))?;
+        let (daemon, receiver) = open_browse_daemon()?;
         if let Ok(mut dg) = DISCOVER_DAEMON.lock() {
             *dg = Some(daemon);
         }
@@ -147,18 +150,7 @@ mod desktop {
                             resolved.fullname,
                             resolved.addresses
                         );
-                        if let Some(addr) = best_lan_ipv4(&resolved.addresses) {
-                            let dt = resolved
-                                .get_properties()
-                                .get_property_val_str("dt")
-                                .unwrap_or("computer")
-                                .to_string();
-                            let device = DiscoveredDevice {
-                                name: instance_name_from_fullname(&resolved.fullname),
-                                host: addr,
-                                port: resolved.port,
-                                device_type: dt,
-                            };
+                        if let Some(device) = resolved_to_device(&resolved) {
                             log::info!("[discover] emitting: {:?}", device);
                             let _ = app.emit("mdns-device-found", &device);
                         }
