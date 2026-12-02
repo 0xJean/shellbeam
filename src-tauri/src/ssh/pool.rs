@@ -242,7 +242,7 @@ impl SshSessionPool {
         inner.total = 0;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn idle_len(&self) -> usize {
         self.inner
             .lock()
