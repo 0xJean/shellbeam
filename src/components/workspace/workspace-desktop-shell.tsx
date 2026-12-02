@@ -11,23 +11,10 @@ import { cn } from '@/lib/utils'
 import { formatBytesRate } from '@/lib/metric-series'
 import { Copy, LayoutGrid, Minus, Square, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { WorkspaceAssetInventoryApp } from './workspace-asset-inventory-app'
-import { WorkspaceBrowserApp } from './workspace-browser-app'
-import { WorkspaceEmptyApp } from './workspace-empty-app'
 import { WorkspaceAppList, WorkspaceAppLineIcon, WorkspaceDesktopRail } from './workspace-app-grid'
 import { WorkspaceLayoutToggle } from './workspace-layout-toggle'
 import { useWorkspaceLayout } from '@/lib/workspace-layout'
-import { WorkspaceFileSystemApp } from './workspace-file-system-app'
-import { WorkspaceFileTransferApp } from './workspace-file-transfer-app'
-import { WorkspaceLogsApp } from './workspace-logs-app'
-import { WorkspaceProcessesApp } from './workspace-processes-app'
-import { WorkspaceServicesApp } from './workspace-services-app'
-import { WorkspaceToolManagerApp } from './workspace-tool-manager-app'
-import { DockerOpsPanel } from './docker-ops-panel'
-import { ScheduledTasksPanel } from './scheduled-tasks-panel'
-import { SitesSslPanel } from '../sites-ssl-panel'
-import { WorkspaceChartsApp } from './workspace-charts-app'
-import { NetworkOpsPanel } from './network-ops-panel'
+import { WorkspaceAppContent } from './workspace-app-content'
 import { WorkspaceRecommendationsPanel } from './workspace-recommendations-panel'
 import { WorkspaceListOverview } from './workspace-list-overview'
 import { WorkspaceHostCard } from './workspace-host-card'
@@ -304,78 +291,29 @@ export function WorkspaceDesktopShell({
   }, [activeApp])
 
   function renderApp(app: WorkspaceAppId) {
-    if (sessionVaultMismatch && app !== 'terminal') return <SessionVaultMismatchCard sessionId={sessionId} onContinueInTerminal={() => onSelectApp('terminal')} />
-    if (app === 'assetInventory') {
-      if (resolveAuthSecret) {
-        return <WorkspaceAssetInventoryApp activeVaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} onOpenTerminal={onOpenTerminal} onOpenProviderConsole={onOpenProviderConsole} onEditHost={onEditHost} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'fileTransfer') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceFileTransferApp vaultId={activeVaultId} presentation="window" selectedHostId={hostId} selectedHostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'fileSystem') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceFileSystemApp vaultId={activeVaultId} presentation="window" sessionId={sessionId} selectedHostId={hostId} selectedHostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'processes') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceProcessesApp onOpenTerminal={openDiagnosticTerminal} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'services') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceServicesApp onOpenLogs={openDiagnosticLogs} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'network') {
-      if (activeHost && resolveAuthSecret) return <NetworkOpsPanel host={activeHost} vaultId={activeVaultId} resolveAuthSecret={resolveAuthSecret} onOpenServices={() => onSelectApp('services')} onOpenLogs={() => openDiagnosticLogs('')} onOpenTerminal={openDiagnosticTerminal} />
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'toolManager') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceToolManagerApp vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} onOpenTerminal={onOpenTerminal} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'logs') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceLogsApp key={`${activeVaultId ?? ""}:${hostId ?? hostAddress}:${diagnosticLogUnit}`} initialUnit={diagnosticLogUnit} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'docker') {
-      if (activeHost && resolveAuthSecret) {
-        return <DockerOpsPanel host={activeHost} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'charts') {
-      return activeHost ? <WorkspaceChartsApp host={activeHost} vaultId={activeVaultId} /> : <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'sitesSsl') {
-      if (activeHost && resolveAuthSecret) {
-        return <SitesSslPanel host={activeHost} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'scheduledTasks') {
-      if (activeHost && resolveAuthSecret) {
-        return <ScheduledTasksPanel activeVaultId={activeVaultId} host={activeHost} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={app} />
-    }
-    if (app === 'browser') {
-      return <WorkspaceBrowserApp sessionId={sessionId} visible={surfaceVisible} onCloseRequest={onBrowserCloseRequest ?? (() => onSelectApp('overview'))} />
-    }
-    return <WorkspaceEmptyApp app={app} />
+    return (
+      <WorkspaceAppContent
+        app={app}
+        presentation="window"
+        sessionId={sessionId}
+        sessionVaultMismatch={sessionVaultMismatch}
+        activeVaultId={activeVaultId}
+        hostId={hostId}
+        hostAddress={hostAddress}
+        activeHost={activeHost}
+        hosts={hosts}
+        surfaceVisible={surfaceVisible}
+        diagnosticLogUnit={diagnosticLogUnit}
+        resolveAuthSecret={resolveAuthSecret}
+        onSelectApp={onSelectApp}
+        onOpenTerminal={onOpenTerminal}
+        onOpenProviderConsole={onOpenProviderConsole}
+        onEditHost={onEditHost}
+        onBrowserCloseRequest={onBrowserCloseRequest}
+        openDiagnosticLogs={openDiagnosticLogs}
+        openDiagnosticTerminal={openDiagnosticTerminal}
+      />
+    )
   }
 
   function focusWindow(app: WorkspaceAppId) {

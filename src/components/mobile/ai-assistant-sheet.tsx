@@ -5,10 +5,10 @@ import { fill } from '@/lib/locales/probe-install'
 import { cn } from '@/lib/utils'
 import { AI_PROVIDERS, type AICliBackend, type AISettings } from '@/lib/ai'
 import { CLI_BACKEND_LABELS } from '@/lib/ai-conversation'
-import { EMPTY_COMPANION_STATUS, getCompanionStatusSnapshot, subscribeCompanionStatus } from '@/lib/companion'
+import { useCompanionStatus } from '@/hooks/use-companion-store'
 import { AIProviderLogo } from '@/components/ai-provider-logo'
 import { AlertCircle, ArrowUp, Check, Copy, Laptop, Loader2, Pencil, Play, RotateCcw, Sparkles, X } from 'lucide-react'
-import { useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
+import { useState, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { CommandRiskChip } from './command-risk-chip'
 
@@ -49,11 +49,7 @@ export function AiAssistantSheet({
   const { t, locale } = useT()
   const copy = mobileTerminalV3Copy[locale]
   const compCopy = companionCopy[locale] ?? companionCopy['zh-CN']
-  const companion = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
+  const companion = useCompanionStatus()
   const remoteClis = companion.state === 'connected' && companion.permissions?.allowAiCli !== false
     ? companion.cliBackends.filter((c) => c.available)
     : []

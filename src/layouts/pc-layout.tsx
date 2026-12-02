@@ -3,14 +3,9 @@ import { requestSettingsCategory, SETTINGS_OPEN_EVENT } from '@/lib/settings-req
 import {
   closeRemoteDesktopSession,
   COMPANION_OPEN_EVENT,
-  EMPTY_COMPANION_STATUS,
-  EMPTY_COMPANION_WORKSPACE,
-  getCompanionStatusSnapshot,
-  getCompanionWorkspaceSnapshot,
   isTauriRuntime,
-  subscribeCompanionStatus,
-  subscribeCompanionWorkspace,
 } from '@/lib/companion'
+import { useCompanionStatus, useCompanionWorkspace } from '@/hooks/use-companion-store'
 import { syncAcceptPair } from '@/lib/sync'
 import { listen } from '@tauri-apps/api/event'
 import { isMobileDevice, useMobileBackHandler } from '@/lib/mobile-back'
@@ -618,16 +613,8 @@ export function PcLayout() {
   }, [app, sessions])
 
   // `isMd` is declared above so mobile Sessions tab effect stays in sync with viewport changes.
-  const companionStatus = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
-  const companionWorkspace = useSyncExternalStore(
-    subscribeCompanionWorkspace,
-    getCompanionWorkspaceSnapshot,
-    () => EMPTY_COMPANION_WORKSPACE,
-  )
+  const companionStatus = useCompanionStatus()
+  const companionWorkspace = useCompanionWorkspace()
   const activeRemoteDesktopSession = companionStatus.state === 'connected' && companionWorkspace.activeSessionId
     ? companionWorkspace.sessions.find((s) => s.sessionId === companionWorkspace.activeSessionId) ?? null
     : null

@@ -1,11 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { listen } from '@tauri-apps/api/event'
-import QRCode from 'qrcode'
 import {
   ArrowRight,
   Check,
-  ChevronRight,
   Copy,
   Laptop,
   Loader2,
@@ -13,8 +10,6 @@ import {
   Radio,
   ScanLine,
   Smartphone,
-  Sparkles,
-  Terminal,
   Unplug,
   Wifi,
 } from 'lucide-react'
@@ -24,30 +19,25 @@ import { fill } from '@/lib/locales/probe-install'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { isMobileDevice } from '@/lib/mobile-back'
 import {
-  buildPairingQrPayload,
   companionConnect,
   companionDisconnect,
   companionKickClient,
   companionLocalEndpoints,
   describeCompanionError,
-  EMPTY_COMPANION_SERVER,
-  EMPTY_COMPANION_STATUS,
-  EMPTY_COMPANION_WORKSPACE,
-  getCompanionServerSnapshot,
-  getCompanionStatusSnapshot,
-  getCompanionWorkspaceSnapshot,
-  isTauriRuntime,
-  localizeSessionStatus,
   openCompanionCenter,
-  openRemoteDesktopSession,
   requestMobileQrScan,
-  resolveDesktopSessionTitle,
-  subscribeCompanionServer,
-  subscribeCompanionStatus,
-  subscribeCompanionWorkspace,
 } from '@/lib/companion'
+import { DesktopSessionList } from '@/components/companion-shared'
+import {
+  routeKindLabel,
+  useAnchoredPopover,
+  useCompanionQrPayload,
+  useCompanionServer,
+  useCompanionStatus,
+  useCompanionWorkspace,
+} from '@/hooks/use-companion-store'
 import type { HostProfile } from '@/lib/hosts'
-import type { PeerRoute, SyncTrustedPeer } from '@/lib/sync'
+import type { SyncTrustedPeer } from '@/lib/sync'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -76,64 +66,17 @@ export function CompanionStatusPill({ info }: { info?: CompanionTopBarInfo }) {
 function MobileClientTopBarPill({ info }: { info?: CompanionTopBarInfo }) {
   const { locale } = useT()
   const copy = companionCopy[locale] ?? companionCopy['zh-CN']
-  const status = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
-  const workspace = useSyncExternalStore(
-    subscribeCompanionWorkspace,
-    getCompanionWorkspaceSnapshot,
-    () => EMPTY_COMPANION_WORKSPACE,
-  )
+  const status = useCompanionStatus()
+  const workspace = useCompanionWorkspace()
   const [open, setOpen] = useState(false)
   const [busyPeerId, setBusyPeerId] = useState<string | null>(null)
   const [connectError, setConnectError] = useState('')
-  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number } | null>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
-
-  const updatePosition = () => {
-    const rect = buttonRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setPopoverPos({
-      top: Math.round(rect.bottom + 6),
-      right: Math.max(8, Math.round(window.innerWidth - rect.right)),
-    })
-  }
-
-  useEffect(() => {
-    if (!open) return
-    updatePosition()
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (buttonRef.current?.contains(target) || popoverRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    const onResize = () => updatePosition()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointer)
-    window.addEventListener('resize', onResize)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('resize', onResize)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+  const { popoverPos, buttonRef, popoverRef } = useAnchoredPopover(open, setOpen)
 
   const connected = status.state === 'connected'
   const peers = info?.trustedPeers ?? []
   const hosts = info?.hosts ?? []
-  const routeBadge = status.routeKind === 'tailnet'
-    ? copy.routeTailnet
-    : status.routeKind === 'lan'
-      ? copy.routeLan
-      : status.routeKind === 'iroh'
-        ? copy.routeIroh
-        : copy.routeCustom
+  const routeBadge = routeKindLabel(status.routeKind, copy)
 
   const handleConnect = async (peerId: string) => {
     setConnectError('')
@@ -200,35 +143,14 @@ function MobileClientTopBarPill({ info }: { info?: CompanionTopBarInfo }) {
                   {copy.desktopWaitingHint}
                 </p>
               ) : (
-                <div className="space-y-1.5">
-                  {workspace.sessions.slice(0, 5).map((sess) => {
-                    const aiSnap = workspace.aiBySession[sess.sessionId]
-                    const { title } = resolveDesktopSessionTitle(sess, aiSnap, hosts, copy.localShellLabel)
-                    const statusInfo = localizeSessionStatus(sess.status, copy)
-                    return (
-                      <button
-                        key={sess.sessionId}
-                        type="button"
-                        onClick={() => {
-                          setOpen(false)
-                          openRemoteDesktopSession(sess.sessionId)
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg bg-[var(--workspace-surface-900)] px-2.5 py-2 text-left hover:bg-[var(--workspace-surface-800)]"
-                      >
-                        {aiSnap && (aiSnap.messages.length > 0 || aiSnap.pendingCommand)
-                          ? <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--workspace-accent-text)]" />
-                          : <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--workspace-accent-text)]" />}
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-[var(--workspace-text-strong)]">{title}</p>
-                          <p className="truncate text-[10.5px] text-[var(--workspace-text-muted)]">
-                            {aiSnap?.modelLabel ? `${aiSnap.modelLabel} · ${statusInfo.label}` : statusInfo.label}
-                          </p>
-                        </div>
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--workspace-text-subtle)]" />
-                      </button>
-                    )
-                  })}
-                </div>
+                <DesktopSessionList
+                  workspace={workspace}
+                  hosts={hosts}
+                  copy={copy}
+                  variant="popover"
+                  maxItems={5}
+                  onBeforeOpen={() => setOpen(false)}
+                />
               )}
 
               <Button
@@ -313,86 +235,19 @@ function MobileClientTopBarPill({ info }: { info?: CompanionTopBarInfo }) {
 function DesktopHostTopBarPill({ info }: { info?: CompanionTopBarInfo }) {
   const { locale } = useT()
   const copy = companionCopy[locale] ?? companionCopy['zh-CN']
-  const serverSnap = useSyncExternalStore(
-    subscribeCompanionServer,
-    getCompanionServerSnapshot,
-    () => EMPTY_COMPANION_SERVER,
-  )
+  const serverSnap = useCompanionServer()
   const clients = serverSnap.clients
   const [open, setOpen] = useState(false)
-  const [routes, setRoutes] = useState<PeerRoute[]>([])
-  const [qrDataUrl, setQrDataUrl] = useState('')
   const [copied, setCopied] = useState(false)
   const [startingServer, setStartingServer] = useState(false)
-  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number } | null>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
-
-  const updatePosition = () => {
-    const rect = buttonRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setPopoverPos({
-      top: Math.round(rect.bottom + 6),
-      right: Math.max(8, Math.round(window.innerWidth - rect.right)),
-    })
-  }
-
-  useEffect(() => {
-    if (!open) return
-    updatePosition()
-    let active = true
-    void companionLocalEndpoints().then((list) => {
-      if (active) setRoutes(list)
-    })
-    let unlistenEndpoints: (() => void) | undefined
-    if (isTauriRuntime()) {
-      void listen('companion:endpoints-changed', () => {
-        void companionLocalEndpoints().then((list) => {
-          if (active) setRoutes(list)
-        })
-      }).then((fn) => { unlistenEndpoints = fn })
-    }
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (buttonRef.current?.contains(target) || popoverRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    const onResize = () => updatePosition()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointer)
-    window.addEventListener('resize', onResize)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      active = false
-      unlistenEndpoints?.()
-      window.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('resize', onResize)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open, info?.serverRunning, info?.serverPort])
-
-  const pairPayload = useMemo(
-    () => buildPairingQrPayload({ routes, port: info?.serverPort || 9123, deviceName: info?.deviceName }),
-    [routes, info?.serverPort, info?.deviceName],
-  )
-
-  useEffect(() => {
-    if (!open || routes.length === 0) {
-      setQrDataUrl('')
-      return
-    }
-    let active = true
-    void QRCode.toDataURL(pairPayload, {
-      margin: 2,
-      width: 260,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
-      .then((url) => { if (active) setQrDataUrl(url) })
-      .catch(() => { if (active) setQrDataUrl('') })
-    return () => { active = false }
-  }, [open, pairPayload, routes.length])
+  const { popoverPos, buttonRef, popoverRef } = useAnchoredPopover(open, setOpen)
+  const { routes, setRoutes, pairPayload, qrDataUrl } = useCompanionQrPayload({
+    deviceName: info?.deviceName,
+    serverRunning: Boolean(info?.serverRunning),
+    serverPort: info?.serverPort || 9123,
+    enabled: open,
+    width: 260,
+  })
 
   const connected = clients.length > 0
   const primaryName = clients.length === 1
@@ -401,15 +256,7 @@ function DesktopHostTopBarPill({ info }: { info?: CompanionTopBarInfo }) {
       ? `${clients[0].peerDeviceName} +${clients.length - 1}`
       : copy.navLabel
 
-  const routeLabel = (kind: string) => (
-    kind === 'tailnet'
-      ? copy.routeTailnet
-      : kind === 'lan'
-        ? copy.routeLan
-        : kind === 'iroh'
-          ? copy.routeIroh
-          : copy.routeCustom
-  )
+  const routeLabel = (kind: string) => routeKindLabel(kind, copy)
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(pairPayload)

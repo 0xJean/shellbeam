@@ -1,7 +1,7 @@
 import { useSnippetVariableFill } from '@/hooks/use-snippet-variable-fill'
+import { useInteractiveHistory } from '@/hooks/use-interactive-history'
 import type { HostProfile } from '@/lib/hosts'
 import { useT } from '@/lib/i18n'
-import { getInteractiveHistory, isInteractiveHistoryEvent, subscribeInteractiveHistory } from '@/lib/interactive-history'
 import { fill } from '@/lib/locales/probe-install'
 import { mobileTerminalV3Copy } from '@/lib/locales/mobile-terminal-v3'
 import type { SnippetEntry } from '@/lib/snippets'
@@ -9,7 +9,7 @@ import { useTerminalThemes, type TerminalPrefs } from '@/lib/terminal-themes'
 import { useMobileBackHandler } from '@/lib/mobile-back'
 import { cn } from '@/lib/utils'
 import { ClipboardPaste, CodeXml, Copy, History, Minus, Palette, Play, Plus, Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type DrawerTab = 'snippets' | 'history' | 'appearance'
@@ -125,9 +125,7 @@ function SnippetsTab({ snippets, onApply, onRun }: { snippets: SnippetEntry[]; o
 function HistoryTab({ vaultId, hostAddress, hostName, onRun }: { vaultId?: string; hostAddress: string; hostName: string; onRun: (command: string) => void }) {
   const { locale } = useT()
   const copy = mobileTerminalV3Copy[locale]
-  const [, setVersion] = useState(0)
-  useEffect(() => subscribeInteractiveHistory((vault, host) => { if (isInteractiveHistoryEvent(vaultId, hostAddress, vault, host)) setVersion((value) => value + 1) }), [vaultId, hostAddress])
-  const commands = getInteractiveHistory(vaultId, hostAddress).slice().reverse()
+  const commands = useInteractiveHistory(vaultId, hostAddress)
   return (
     <div>
       <p className="mb-1.5 text-xs text-[var(--workspace-text-subtle)]">{fill(copy.historyMeta, { host: hostName, count: HISTORY_LIMIT })}</p>

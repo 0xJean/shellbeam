@@ -1,9 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { listen } from '@tauri-apps/api/event'
-import QRCode from 'qrcode'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Check,
-  ChevronRight,
   Copy,
   Globe,
   Laptop,
@@ -31,7 +28,6 @@ import { fill } from '@/lib/locales/probe-install'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { isMobileDevice } from '@/lib/mobile-back'
 import {
-  buildPairingQrPayload,
   COMPANION_OPEN_SCANNER_EVENT,
   companionAddPeerRoute,
   companionConnect,
@@ -43,22 +39,9 @@ import {
   companionSetServerEnabled,
   consumePendingMobileQrScan,
   describeCompanionError,
-  EMPTY_COMPANION_SERVER,
-  EMPTY_COMPANION_STATUS,
-  EMPTY_COMPANION_WORKSPACE,
   formatCompanionError,
-  getCompanionServerSnapshot,
-  getCompanionStatusSnapshot,
-  getCompanionWorkspaceSnapshot,
-  isTauriRuntime,
-  localizeSessionStatus,
-  openRemoteDesktopSession,
   parsePairingQrPayload,
   refreshCompanionServerStatus,
-  resolveDesktopSessionTitle,
-  subscribeCompanionServer,
-  subscribeCompanionStatus,
-  subscribeCompanionWorkspace,
   type CliBackendInfo,
   type ParsedPairingLink,
 } from '@/lib/companion'
@@ -67,18 +50,26 @@ import { QrScannerModal } from '@/components/mobile/qr-scanner-modal'
 import {
   getSystemHostname,
   syncAcceptPair,
-  syncResolveOutgoingPair,
-  syncSendPairRequest,
   type PeerBridgePermissions,
-  type PeerRoute,
   type SyncDeviceIdentity,
   type SyncTrustedPeer,
 } from '@/lib/sync'
 import type { InteractiveSessionInfo } from '@/lib/interactive-session'
-import type { AIBrandId } from '@/lib/ai-brand'
-import type { DiscoveredDevice } from '@/lib/mdns'
-import { AI_CLI_AGENTS } from '@/lib/agents'
-import { AIProviderLogo } from '@/components/ai-provider-logo'
+import {
+  CliBackendsGrid,
+  DEFAULT_CLI_BACKENDS,
+  DesktopSessionList,
+  DeviceInitCard,
+} from '@/components/companion-shared'
+import {
+  formatPeerRouteDisplay,
+  routeKindLabel,
+  useCompanionQrPayload,
+  useCompanionServer,
+  useCompanionStatus,
+  useCompanionWorkspace,
+  useDirectPairing,
+} from '@/hooks/use-companion-store'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/sync-widgets'
 import {
@@ -89,15 +80,6 @@ import {
   type PairStep,
 } from '@/components/sync-pairing-views'
 import { cn } from '@/lib/utils'
-
-const CLI_META: Record<string, { label: string; brand: AIBrandId }> = Object.fromEntries(
-  AI_CLI_AGENTS.map((agent) => [agent.cliBackend, { label: agent.cliLabel ?? agent.name, brand: agent.id }]),
-)
-
-const DEFAULT_CLI_BACKENDS: CliBackendInfo[] = AI_CLI_AGENTS.map((agent) => ({
-  backend: agent.cliBackend,
-  available: false,
-}))
 
 interface CompanionCenterPanelProps {
   localDevice: SyncDeviceIdentity | null
@@ -113,8 +95,6 @@ interface CompanionCenterPanelProps {
   onRemoveTrustedPeer: (peerDeviceId: string) => Promise<void>
   onSelectSession?: (sessionId: string) => void
 }
-
-type PairView = 'idle' | 'pairing' | 'confirming' | 'incoming'
 
 export function CompanionCenterPanel(props: CompanionCenterPanelProps) {
   // Unfolded foldables (e.g. Pixel Fold) and tablets (iPad) use the wide sidebar layout,
@@ -139,31 +119,25 @@ function MobileDesktopClientCenter({
   const { t, locale } = useT()
   const copy = companionCopy[locale] ?? companionCopy['zh-CN']
   const syncCopy = syncBackupCopy[locale] ?? syncBackupCopy['zh-CN']
-  const status = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
-  const workspace = useSyncExternalStore(
-    subscribeCompanionWorkspace,
-    getCompanionWorkspaceSnapshot,
-    () => EMPTY_COMPANION_WORKSPACE,
-  )
+  const status = useCompanionStatus()
+  const workspace = useCompanionWorkspace()
 
   const [busyPeerId, setBusyPeerId] = useState<string | null>(null)
   const [connectError, setConnectError] = useState('')
   const [scannerOpen, setScannerOpen] = useState(false)
-  const [directInput, setDirectInput] = useState('')
-  const [directBusy, setDirectBusy] = useState(false)
-  const [directError, setDirectError] = useState('')
   const [deviceName, setDeviceName] = useState('')
-  const [pairView, setPairView] = useState<'idle' | 'pairing' | 'confirming'>('idle')
-  const [selectedDevice, setSelectedDevice] = useState<DiscoveredDevice | null>(null)
-  const [generatedPin, setGeneratedPin] = useState('')
-  const [outgoingSessionId, setOutgoingSessionId] = useState('')
-  const [codeConfirmed, setCodeConfirmed] = useState(false)
-  const [pairingError, setPairingError] = useState('')
-  const pendingExtraRoutesRef = useRef<PendingExtraRoutes | null>(null)
+
+  const {
+    directInput, setDirectInput, directBusy, setDirectBusy, directError, setDirectError,
+    pairView, selectedDevice, generatedPin, codeConfirmed, pairingError,
+    handleDirectPair, handleDirectSubmit, handleConfirmCode, handleCancelPair,
+  } = useDirectPairing({
+    serverRunning,
+    onStartServer,
+    onRefresh,
+    locale,
+    directConnectHint: copy.directConnectHint,
+  })
 
   const needsInit = !localDevice
 
@@ -177,25 +151,6 @@ function MobileDesktopClientCenter({
     return () => window.removeEventListener(COMPANION_OPEN_SCANNER_EVENT, onOpenScanner)
   }, [])
 
-  useEffect(() => {
-    if (!isTauriRuntime()) return
-    let unlistenConf: (() => void) | null = null
-    void listen<{ peerDeviceId: string; peerDeviceName: string }>('pair-confirmed', (event) => {
-      const extra = pendingExtraRoutesRef.current
-      pendingExtraRoutesRef.current = null
-      if (extra && event.payload?.peerDeviceId) {
-        void saveExtraPeerRoutes(event.payload.peerDeviceId, extra).then(() => void onRefresh())
-      } else {
-        void onRefresh()
-      }
-      setGeneratedPin('')
-      setOutgoingSessionId('')
-      setSelectedDevice(null)
-      setPairView('idle')
-    }).then((fn) => { unlistenConf = fn })
-    return () => { unlistenConf?.() }
-  }, [onRefresh])
-
   const handleConnect = async (peerId: string) => {
     setConnectError('')
     setBusyPeerId(peerId)
@@ -205,62 +160,6 @@ function MobileDesktopClientCenter({
       setConnectError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyPeerId(null)
-    }
-  }
-
-  const handleDirectPair = async (parsed: ParsedPairingLink) => {
-    if (!serverRunning) {
-      try { await onStartServer() } catch { /* ignore */ }
-    }
-    const targets = buildDirectPairTargets(parsed)
-    pendingExtraRoutesRef.current = {
-      hosts: parsed.hosts,
-      port: parsed.port,
-      irohId: parsed.irohId,
-      relayUrl: parsed.relayUrl,
-    }
-    const displayName = parsed.deviceName || parsed.hosts[0] || (parsed.irohId ? `P2P ${parsed.irohId.slice(0, 8)}` : 'Desktop')
-    let lastError: unknown = null
-    for (const target of targets) {
-      setSelectedDevice({ name: displayName, host: target.host, port: target.port, deviceType: 'computer' })
-      setPairView('pairing')
-      setPairingError('')
-      try {
-        const session = await syncSendPairRequest({
-          peerHost: target.host,
-          peerPort: target.port,
-          peerName: displayName,
-        })
-        setGeneratedPin(session.verificationCode)
-        setOutgoingSessionId(session.sessionId)
-        setCodeConfirmed(false)
-        setPairView('confirming')
-        await onRefresh()
-        return
-      } catch (err) {
-        lastError = err
-      }
-    }
-    pendingExtraRoutesRef.current = null
-    setPairView('idle')
-    throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Connection failed'))
-  }
-
-  const handleDirectSubmit = async () => {
-    setDirectError('')
-    const parsed = parsePairingQrPayload(directInput)
-    if (!parsed) {
-      setDirectError(copy.directConnectHint)
-      return
-    }
-    setDirectBusy(true)
-    try {
-      await handleDirectPair(parsed)
-      setDirectInput('')
-    } catch (err) {
-      setDirectError(formatCompanionError(err, locale))
-    } finally {
-      setDirectBusy(false)
     }
   }
 
@@ -277,35 +176,9 @@ function MobileDesktopClientCenter({
     }
   }
 
-  const handleConfirmCode = async () => {
-    try {
-      await syncResolveOutgoingPair({ sessionId: outgoingSessionId, accepted: true })
-      setCodeConfirmed(true)
-    } catch (err) {
-      setPairingError(String(err))
-    }
-  }
-
-  const handleCancelPair = () => {
-    if (outgoingSessionId) {
-      void syncResolveOutgoingPair({ sessionId: outgoingSessionId, accepted: false }).catch(() => {})
-      setOutgoingSessionId('')
-    }
-    setSelectedDevice(null)
-    setPairingError('')
-    setGeneratedPin('')
-    setPairView('idle')
-  }
-
   const connected = status.state === 'connected'
   const availableClis = status.cliBackends.filter((c) => c.available)
-  const routeBadge = status.routeKind === 'tailnet'
-    ? copy.routeTailnet
-    : status.routeKind === 'lan'
-      ? copy.routeLan
-      : status.routeKind === 'iroh'
-        ? copy.routeIroh
-        : copy.routeCustom
+  const routeBadge = routeKindLabel(status.routeKind, copy)
 
   return (
     <div data-testid="companion-client-center" className="mx-auto max-w-5xl space-y-5 p-4 md:p-6">
@@ -342,31 +215,18 @@ function MobileDesktopClientCenter({
       </div>
 
       {needsInit ? (
-        <section className="sb-card mx-auto flex max-w-lg flex-col items-center gap-4 px-7 py-8 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--workspace-accent-subtle)] text-[color:var(--workspace-accent-text)]">
-            <Smartphone className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="text-[16px] font-semibold text-[var(--workspace-text-strong)]">{t('sync.initDevice')}</h2>
-            <p className="mt-1 text-[12.5px] text-[var(--workspace-text-muted)]">{copy.initDeviceFirstClient}</p>
-          </div>
-          <div className="w-full max-w-sm space-y-2 text-left">
-            <label htmlFor="client-device-name" className="text-[12px] font-medium text-[var(--workspace-text-strong)]">
-              {syncCopy.deviceName}
-            </label>
-            <input
-              id="client-device-name"
-              type="text"
-              value={deviceName}
-              onChange={(e) => setDeviceName(e.target.value)}
-              placeholder={t('sync.deviceName')}
-              className="h-9 w-full rounded-lg border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] px-3 text-[13px] text-[var(--workspace-text-strong)] outline-none"
-            />
-            <Button className="h-10 w-full" disabled={loading} onClick={() => void onInitDevice(deviceName.trim() || undefined)}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : t('sync.initialize')}
-            </Button>
-          </div>
-        </section>
+        <DeviceInitCard
+          inputId="client-device-name"
+          title={t('sync.initDevice')}
+          description={copy.initDeviceFirstClient}
+          label={syncCopy.deviceName}
+          placeholder={t('sync.deviceName')}
+          submitLabel={t('sync.initialize')}
+          deviceName={deviceName}
+          onDeviceNameChange={setDeviceName}
+          loading={loading}
+          onInit={() => void onInitDevice(deviceName.trim() || undefined)}
+        />
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-2">
           {/* Left Column: Paired Computers + Pair via QR/Link + Ready Desktop CLIs */}
@@ -470,26 +330,7 @@ function MobileDesktopClientCenter({
                     {availableClis.length}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
-                  {status.cliBackends.map((cli) => {
-                    const meta = CLI_META[cli.backend] ?? { label: cli.backend, brand: 'custom' as AIBrandId }
-                    return (
-                      <div
-                        key={cli.backend}
-                        className={cn(
-                          'flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px]',
-                          cli.available
-                            ? 'border-emerald-500/25 bg-emerald-500/8 text-[var(--workspace-text-strong)]'
-                            : 'border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)]/50 text-[var(--workspace-text-subtle)] opacity-60',
-                        )}
-                      >
-                        <AIProviderLogo brand={meta.brand} className="h-3.5 w-3.5 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate font-medium">{meta.label}</span>
-                        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', cli.available ? 'bg-emerald-400' : 'bg-[var(--workspace-border-strong)]')} />
-                      </div>
-                    )
-                  })}
-                </div>
+                <CliBackendsGrid backends={status.cliBackends} />
               </section>
             )}
           </div>
@@ -515,43 +356,7 @@ function MobileDesktopClientCenter({
                 {copy.desktopWaitingHint}
               </p>
             ) : (
-              <div className="divide-y divide-[color:var(--workspace-border-soft)]">
-                {workspace.sessions.map((sess) => {
-                  const aiSnap = workspace.aiBySession[sess.sessionId]
-                  const hasPending = Boolean(aiSnap?.pendingCommand)
-                  const { title } = resolveDesktopSessionTitle(sess, aiSnap, hosts, copy.localShellLabel)
-                  const statusInfo = localizeSessionStatus(sess.status, copy)
-                  return (
-                    <button
-                      key={sess.sessionId}
-                      type="button"
-                      onClick={() => openRemoteDesktopSession(sess.sessionId)}
-                      className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--workspace-surface-800)]"
-                    >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--workspace-surface-800)] text-[var(--workspace-accent-text)]">
-                        {aiSnap && (aiSnap.messages.length > 0 || hasPending || aiSnap.isStreaming)
-                          ? <Sparkles className="h-4 w-4" />
-                          : <Terminal className="h-4 w-4" />}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusInfo.live ? 'bg-emerald-400' : 'bg-[var(--workspace-text-subtle)]')} />
-                          <p className="truncate text-[14px] font-medium text-[var(--workspace-text-strong)]">{title}</p>
-                          {hasPending && (
-                            <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                              {copy.pendingApprovalBadge}
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-[12px] text-[var(--workspace-text-muted)]">
-                          {aiSnap?.modelLabel ? `${aiSnap.modelLabel} · ${statusInfo.label}` : statusInfo.label}
-                        </p>
-                      </div>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--workspace-text-subtle)]" />
-                    </button>
-                  )
-                })}
-              </div>
+              <DesktopSessionList workspace={workspace} hosts={hosts} copy={copy} variant="panel" />
             )}
           </section>
         </div>
@@ -585,42 +390,6 @@ function MobileDesktopClientCenter({
   )
 }
 
-type PendingExtraRoutes = {
-  hosts: string[]
-  port: number
-  irohId?: string
-  relayUrl?: string
-}
-
-function buildDirectPairTargets(parsed: ParsedPairingLink): Array<{ host: string; port: number }> {
-  const targets: Array<{ host: string; port: number }> = parsed.hosts.map((host) => ({ host, port: parsed.port }))
-  if (parsed.irohId) {
-    const irohHost = parsed.relayUrl
-      ? `iroh://${parsed.irohId}?relay=${encodeURIComponent(parsed.relayUrl)}`
-      : `iroh://${parsed.irohId}`
-    targets.push({ host: irohHost, port: 1 })
-  }
-  return targets
-}
-
-function saveExtraPeerRoutes(peerDeviceId: string, extra: PendingExtraRoutes): Promise<unknown[]> {
-  const saves: Array<Promise<unknown>> = extra.hosts.map((host) =>
-    companionAddPeerRoute({ peerDeviceId, host, port: extra.port }).catch(() => {}),
-  )
-  if (extra.irohId) {
-    saves.push(
-      companionAddPeerRoute({
-        peerDeviceId,
-        host: extra.irohId,
-        port: 1,
-        kind: 'iroh',
-        label: extra.relayUrl,
-      }).catch(() => {}),
-    )
-  }
-  return Promise.all(saves)
-}
-
 function DesktopCompanionHostCenter({
   localDevice,
   trustedPeers,
@@ -638,15 +407,15 @@ function DesktopCompanionHostCenter({
   const copy = companionCopy[locale] ?? companionCopy['zh-CN']
   const syncCopy = syncBackupCopy[locale] ?? syncBackupCopy['zh-CN']
 
-  const serverSnap = useSyncExternalStore(
-    subscribeCompanionServer,
-    getCompanionServerSnapshot,
-    () => EMPTY_COMPANION_SERVER,
-  )
+  const serverSnap = useCompanionServer()
 
-  const [routes, setRoutes] = useState<PeerRoute[]>([])
+  const { routes, setRoutes, pairPayload, qrDataUrl } = useCompanionQrPayload({
+    deviceName: localDevice?.deviceName,
+    serverRunning,
+    serverPort,
+    width: 312,
+  })
   const [cliBackends, setCliBackends] = useState<CliBackendInfo[]>(DEFAULT_CLI_BACKENDS)
-  const [qrDataUrl, setQrDataUrl] = useState('')
   const [copied, setCopied] = useState(false)
   const [pairTab, setPairTab] = useState<'qr' | 'link'>('qr')
   const [startingServer, setStartingServer] = useState(false)
@@ -654,18 +423,6 @@ function DesktopCompanionHostCenter({
   const [showAllPeers, setShowAllPeers] = useState(false)
   const [deviceName, setDeviceName] = useState('')
   const [localHostname, setLocalHostname] = useState('')
-
-  // Outbound direct link / IP pairing state
-  const [directInput, setDirectInput] = useState('')
-  const [directBusy, setDirectBusy] = useState(false)
-  const [directError, setDirectError] = useState('')
-  const [pairView, setPairView] = useState<PairView>('idle')
-  const [selectedDevice, setSelectedDevice] = useState<DiscoveredDevice | null>(null)
-  const [generatedPin, setGeneratedPin] = useState('')
-  const [outgoingSessionId, setOutgoingSessionId] = useState('')
-  const [codeConfirmed, setCodeConfirmed] = useState(false)
-  const [pairingBusy, setPairingBusy] = useState(false)
-  const [pairingError, setPairingError] = useState('')
   const [incomingPairRequest, setIncomingPairRequest] = useState<{
     sessionId: string
     peerDeviceId: string
@@ -673,7 +430,19 @@ function DesktopCompanionHostCenter({
     peerHost: string
     verificationCode: string
   } | null>(null)
-  const pendingExtraRoutesRef = useRef<PendingExtraRoutes | null>(null)
+
+  const {
+    directInput, setDirectInput, directBusy, directError, setDirectError,
+    pairView, setPairView, selectedDevice, generatedPin, codeConfirmed,
+    pairingBusy, setPairingBusy, pairingError, setPairingError,
+    handleDirectSubmit, handleConfirmCode, handleCancelPair: cancelOutgoingPair,
+  } = useDirectPairing({
+    serverRunning,
+    onStartServer,
+    onRefresh,
+    locale,
+    directConnectHint: copy.directConnectHint,
+  })
 
   const needsInit = !localDevice
 
@@ -700,66 +469,11 @@ function DesktopCompanionHostCenter({
     } finally {
       setRefreshing(false)
     }
-  }, [])
+  }, [setRoutes])
 
   useEffect(() => {
     void loadLocalDiagnostics()
   }, [loadLocalDiagnostics, serverRunning, serverPort])
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return
-    let unlisten: (() => void) | undefined
-    void listen('companion:endpoints-changed', () => {
-      void companionLocalEndpoints().then((ep) => setRoutes(ep))
-    }).then((fn) => { unlisten = fn })
-    return () => { unlisten?.() }
-  }, [])
-
-  const pairPayload = useMemo(
-    () => buildPairingQrPayload({ routes, port: serverPort || 9123, deviceName: localDevice?.deviceName }),
-    [routes, serverPort, localDevice?.deviceName],
-  )
-
-  useEffect(() => {
-    if (routes.length === 0) {
-      setQrDataUrl('')
-      return
-    }
-    let active = true
-    void QRCode.toDataURL(pairPayload, {
-      margin: 2,
-      width: 312,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
-      .then((url) => { if (active) setQrDataUrl(url) })
-      .catch(() => { if (active) setQrDataUrl('') })
-    return () => { active = false }
-  }, [pairPayload, routes.length])
-
-  // Listen for outbound pair-confirmed events while on this page (incoming pair requests
-  // are handled globally in PcLayout so they pop up regardless of the active page).
-  useEffect(() => {
-    if (!isTauriRuntime()) return
-    let unlistenConf: (() => void) | null = null
-
-    void listen<{ peerDeviceId: string; peerDeviceName: string }>('pair-confirmed', (event) => {
-      const extra = pendingExtraRoutesRef.current
-      pendingExtraRoutesRef.current = null
-      if (extra && event.payload?.peerDeviceId) {
-        void saveExtraPeerRoutes(event.payload.peerDeviceId, extra).then(() => void onRefresh())
-      } else {
-        void onRefresh()
-      }
-      setGeneratedPin('')
-      setOutgoingSessionId('')
-      setSelectedDevice(null)
-      setPairView('idle')
-    }).then((fn) => { unlistenConf = fn })
-
-    return () => {
-      unlistenConf?.()
-    }
-  }, [onRefresh])
 
   const hasTailnetRoute = routes.some((r) => r.kind === 'tailnet')
   const hasIrohRoute = routes.some((r) => r.kind === 'iroh')
@@ -778,23 +492,8 @@ function DesktopCompanionHostCenter({
     })
   }, [trustedPeers, connectedPeerIds])
 
-  const routeLabel = (kind: string) => (
-    kind === 'tailnet'
-      ? copy.routeTailnet
-      : kind === 'lan'
-        ? copy.routeLan
-        : kind === 'iroh'
-          ? copy.routeIroh
-          : copy.routeCustom
-  )
-
-  const formatRouteDisplay = (r: PeerRoute) => (
-    r.kind === 'iroh'
-      ? `${r.host.slice(0, 8)}…`
-      : r.port > 0
-        ? `${r.host}:${r.port}`
-        : r.host
-  )
+  const routeLabel = (kind: string) => routeKindLabel(kind, copy)
+  const formatRouteDisplay = formatPeerRouteDisplay
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(pairPayload)
@@ -822,74 +521,6 @@ function DesktopCompanionHostCenter({
     }
   }
 
-  const handleDirectPair = async (parsed: ParsedPairingLink) => {
-    if (!serverRunning) {
-      try { await onStartServer() } catch { /* ignore */ }
-    }
-    const targets = buildDirectPairTargets(parsed)
-    pendingExtraRoutesRef.current = {
-      hosts: parsed.hosts,
-      port: parsed.port,
-      irohId: parsed.irohId,
-      relayUrl: parsed.relayUrl,
-    }
-    const displayName = parsed.deviceName || parsed.hosts[0] || (parsed.irohId ? `P2P ${parsed.irohId.slice(0, 8)}` : 'Desktop')
-    let lastError: unknown = null
-    for (const target of targets) {
-      setSelectedDevice({ name: displayName, host: target.host, port: target.port, deviceType: 'computer' })
-      setPairView('pairing')
-      setPairingBusy(true)
-      setPairingError('')
-      try {
-        const session = await syncSendPairRequest({
-          peerHost: target.host,
-          peerPort: target.port,
-          peerName: displayName,
-        })
-        setGeneratedPin(session.verificationCode)
-        setOutgoingSessionId(session.sessionId)
-        setCodeConfirmed(false)
-        setPairView('confirming')
-        setPairingBusy(false)
-        await onRefresh()
-        return
-      } catch (err) {
-        lastError = err
-      }
-    }
-    setPairingBusy(false)
-    pendingExtraRoutesRef.current = null
-    setPairView('idle')
-    throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Connection failed'))
-  }
-
-  const handleDirectSubmit = async () => {
-    setDirectError('')
-    const parsed = parsePairingQrPayload(directInput)
-    if (!parsed) {
-      setDirectError(copy.directConnectHint)
-      return
-    }
-    setDirectBusy(true)
-    try {
-      await handleDirectPair(parsed)
-      setDirectInput('')
-    } catch (err) {
-      setDirectError(formatCompanionError(err, locale))
-    } finally {
-      setDirectBusy(false)
-    }
-  }
-
-  const handleConfirmCode = async () => {
-    try {
-      await syncResolveOutgoingPair({ sessionId: outgoingSessionId, accepted: true })
-      setCodeConfirmed(true)
-    } catch (err) {
-      setPairingError(String(err))
-    }
-  }
-
   const handleAcceptPair = async () => {
     if (!incomingPairRequest) return
     setPairingBusy(true)
@@ -911,15 +542,8 @@ function DesktopCompanionHostCenter({
   }
 
   const handleCancelPair = () => {
-    if (outgoingSessionId) {
-      void syncResolveOutgoingPair({ sessionId: outgoingSessionId, accepted: false }).catch(() => {})
-      setOutgoingSessionId('')
-    }
-    setSelectedDevice(null)
-    setPairingError('')
     setIncomingPairRequest(null)
-    setGeneratedPin('')
-    setPairView('idle')
+    cancelOutgoingPair()
   }
 
   const pairBody = (() => {
@@ -1030,38 +654,19 @@ function DesktopCompanionHostCenter({
       </div>
 
       {needsInit ? (
-        <section className="sb-card mx-auto flex max-w-lg flex-col items-center gap-4 px-7 py-8 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--workspace-accent-subtle)] text-[color:var(--workspace-accent-text)]">
-            <Smartphone className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="text-[16px] font-semibold text-[var(--workspace-text-strong)]">{t('sync.initDevice')}</h2>
-            <p className="mt-1 text-[12.5px] text-[var(--workspace-text-muted)]">{copy.initDeviceFirst}</p>
-          </div>
-          <div className="w-full max-w-sm space-y-1.5 text-left">
-            <label htmlFor="companion-device-name" className="text-[12px] font-medium text-[var(--workspace-text-strong)]">
-              {syncCopy.deviceName}
-            </label>
-            <input
-              id="companion-device-name"
-              type="text"
-              value={deviceName}
-              onChange={(e) => setDeviceName(e.target.value)}
-              placeholder={t('sync.deviceName')}
-              className="h-9 w-full rounded-lg border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] px-3 text-[13px] text-[var(--workspace-text-strong)] outline-none focus:border-[color:var(--workspace-primary-500)]"
-            />
-            {localHostname && deviceName === localHostname && (
-              <p className="text-[11px] text-[var(--workspace-text-subtle)]">{syncCopy.prefilled}</p>
-            )}
-            <Button
-              className="mt-2 h-10 w-full"
-              disabled={loading}
-              onClick={() => void onInitDevice(deviceName.trim() || undefined)}
-            >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : t('sync.initialize')}
-            </Button>
-          </div>
-        </section>
+        <DeviceInitCard
+          inputId="companion-device-name"
+          title={t('sync.initDevice')}
+          description={copy.initDeviceFirst}
+          label={syncCopy.deviceName}
+          placeholder={t('sync.deviceName')}
+          submitLabel={t('sync.initialize')}
+          prefilledHint={localHostname && deviceName === localHostname ? syncCopy.prefilled : undefined}
+          deviceName={deviceName}
+          onDeviceNameChange={setDeviceName}
+          loading={loading}
+          onInit={() => void onInitDevice(deviceName.trim() || undefined)}
+        />
       ) : (
         <>
           {/* Hero 2-Column Grid */}
@@ -1293,33 +898,12 @@ function DesktopCompanionHostCenter({
                     {fill(copy.cliReadyCount, { ready: readyCliCount, total: cliBackends.length })}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
-                  {cliBackends.map((cli) => {
-                    const meta = CLI_META[cli.backend] ?? { label: cli.backend, brand: 'custom' as AIBrandId }
-                    return (
-                      <div
-                        key={cli.backend}
-                        title={cli.executable || meta.label}
-                        className={cn(
-                          'flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] transition-colors',
-                          cli.available
-                            ? 'border-emerald-500/25 bg-emerald-500/8 text-[var(--workspace-text-strong)]'
-                            : 'border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)]/50 text-[var(--workspace-text-subtle)] opacity-70',
-                        )}
-                      >
-                        <AIProviderLogo brand={meta.brand} className="h-3.5 w-3.5 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate font-medium">{meta.label}</span>
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            cli.available ? 'bg-emerald-400' : 'bg-[var(--workspace-border-strong)]',
-                          )}
-                          title={cli.available ? copy.cliInstalled : copy.cliNotInstalled}
-                        />
-                      </div>
-                    )
-                  })}
-                </div>
+                <CliBackendsGrid
+                  backends={cliBackends}
+                  installedTitle={copy.cliInstalled}
+                  notInstalledTitle={copy.cliNotInstalled}
+                  showExecutableTooltip
+                />
               </section>
 
               {/* 3. Live Desktop Sessions available for handoff */}

@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState } from 'react'
 import type { useHostNetworkMetadata } from '@/hooks/use-host-network-metadata'
 import type { HostProfile } from '@/lib/hosts'
 import type { SyncTrustedPeer } from '@/lib/sync'
@@ -7,25 +7,15 @@ import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
 import { mobileTerminalV3Copy } from '@/lib/locales/mobile-terminal-v3'
 import { companionCopy } from '@/lib/locales/companion'
-import {
-  companionConnect,
-  EMPTY_COMPANION_STATUS,
-  EMPTY_COMPANION_WORKSPACE,
-  getCompanionStatusSnapshot,
-  getCompanionWorkspaceSnapshot,
-  localizeSessionStatus,
-  openRemoteDesktopSession,
-  resolveDesktopSessionTitle,
-  subscribeCompanionStatus,
-  subscribeCompanionWorkspace,
-} from '@/lib/companion'
+import { companionConnect } from '@/lib/companion'
+import { DesktopSessionList } from '@/components/companion-shared'
+import { useCompanionStatus, useCompanionWorkspace } from '@/hooks/use-companion-store'
 import type { useWorkspaceInventoryStates } from '@/lib/workspace-inventory-state'
 import { isMobileDevice } from '@/lib/mobile-back'
-import { ChevronRight, Laptop, Loader2, Plus, Search, Server, Sparkles, SquareTerminal, Terminal, X } from 'lucide-react'
+import { ChevronRight, Laptop, Loader2, Plus, Search, Server, SquareTerminal, Terminal, X } from 'lucide-react'
 import { getHostInventoryResource, HostMetadataLine } from '../host-display-meta'
 import { WorkspaceOsIcon } from '../workspace/workspace-os-icon'
 import { sheetPrimaryButton, sheetTintedButton } from './mobile-terminal-styles'
-import { cn } from '@/lib/utils'
 
 interface MobileNoSessionProps {
   hosts: HostProfile[]
@@ -62,16 +52,8 @@ export function MobileNoSession({
   const [query, setQuery] = useState('')
   const [connectingPeerId, setConnectingPeerId] = useState<string | null>(null)
 
-  const companionStatus = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
-  const companionWorkspace = useSyncExternalStore(
-    subscribeCompanionWorkspace,
-    getCompanionWorkspaceSnapshot,
-    () => EMPTY_COMPANION_WORKSPACE,
-  )
+  const companionStatus = useCompanionStatus()
+  const companionWorkspace = useCompanionWorkspace()
   const showLocalTerminal = !!onOpenLocalTerminal && !isMobileDevice()
 
   const sortedHosts = useMemo(
@@ -146,44 +128,7 @@ export function MobileNoSession({
               </button>
             )}
           </div>
-          <ul className="sb-card divide-y divide-[color:var(--workspace-border-soft)] overflow-hidden">
-            {desktopSessions.map((sess) => {
-              const aiSnap = companionWorkspace.aiBySession[sess.sessionId]
-              const hasPending = Boolean(aiSnap?.pendingCommand)
-              const { title } = resolveDesktopSessionTitle(sess, aiSnap, hosts, compCopy.localShellLabel)
-              const statusInfo = localizeSessionStatus(sess.status, compCopy)
-              return (
-                <li key={sess.sessionId}>
-                  <button
-                    type="button"
-                    onClick={() => openRemoteDesktopSession(sess.sessionId)}
-                    className="flex min-h-[58px] w-full items-center gap-3 px-3.5 py-2.5 text-left active:bg-[var(--workspace-surface-800)]"
-                  >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-400">
-                      {aiSnap && (aiSnap.messages.length > 0 || hasPending || aiSnap.isStreaming)
-                        ? <Sparkles className="h-4 w-4" />
-                        : <Terminal className="h-4 w-4" />}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5">
-                        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusInfo.live ? 'bg-emerald-400' : 'bg-[var(--workspace-text-subtle)]')} />
-                        <span className="truncate text-[15px] font-medium text-[var(--workspace-text-strong)]">{title}</span>
-                        {hasPending && (
-                          <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                            {compCopy.pendingApprovalBadge}
-                          </span>
-                        )}
-                      </span>
-                      <span className="mt-0.5 block truncate text-xs text-[var(--workspace-text-muted)]">
-                        {aiSnap?.modelLabel ? `${aiSnap.modelLabel} · ${statusInfo.label}` : statusInfo.label}
-                      </span>
-                    </span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--workspace-text-subtle)]" />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
+          <DesktopSessionList workspace={companionWorkspace} hosts={hosts} copy={compCopy} variant="mobile-card" />
         </section>
       ) : isConnectedDesktop ? (
         <button

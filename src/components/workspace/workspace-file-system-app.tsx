@@ -8,6 +8,7 @@ import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
 import { workspaceFilesCopy } from '@/lib/locales/workspace-files-tools'
 import { createRemoteFsClient } from '@/lib/remote-fs'
+import { breadcrumbSegments, decodeBase64Utf8, encodeBase64Utf8, joinRemotePath, parentRemotePath } from '@/lib/remote-path'
 import type { SftpEntry } from '@/lib/sftp'
 import { cn } from '@/lib/utils'
 import {
@@ -56,26 +57,6 @@ interface SidebarLocation {
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
-function joinRemotePath(basePath: string, name: string) {
-  if (basePath === '/') return `/${name}`
-  return `${basePath}/${name}`
-}
-
-function parentRemotePath(path: string) {
-  if (path === '/') return '/'
-  const parts = path.replace(/\/$/, '').split('/')
-  parts.pop()
-  return parts.join('/') || '/'
-}
-
-function decodeBase64Utf8(value: string) {
-  return decodeURIComponent(escape(atob(value)))
-}
-
-function encodeBase64Utf8(value: string) {
-  return btoa(unescape(encodeURIComponent(value)))
-}
-
 function formatFileSize(bytes: number | undefined) {
   if (bytes == null) return '—'
   if (bytes < 1024) return `${bytes} B`
@@ -101,16 +82,6 @@ function getFileKind(fileName: string, t: Translate) {
   }
   const kindKey = kinds[ext]
   return kindKey ? t(kindKey) : t('workspace.fileSystem.kind.extensionFile', { ext: ext.toUpperCase() })
-}
-
-function breadcrumbSegments(path: string) {
-  if (!path) return []
-  if (path === '/') return []
-  const segments = path.split('/').filter(Boolean)
-  return segments.map((segment, index) => ({
-    label: segment,
-    path: `/${segments.slice(0, index + 1).join('/')}`,
-  }))
 }
 
 function SidebarLocationIcon({ id }: { id: string }) {

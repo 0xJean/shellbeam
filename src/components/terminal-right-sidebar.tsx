@@ -2,12 +2,7 @@ import { SnippetCompactList } from '@/components/snippet-compact-list'
 import { useSnippetVariableFill } from '@/hooks/use-snippet-variable-fill'
 import { FontSizeControl, TerminalThemeGrid } from '@/components/terminal-widgets'
 import { useT } from '@/lib/i18n'
-import {
-    getInteractiveHistory,
-    isInteractiveHistoryEvent,
-    subscribeInteractiveHistory,
-    type InteractiveCommand,
-} from '@/lib/interactive-history'
+import { useInteractiveHistory } from '@/hooks/use-interactive-history'
 import type { SnippetEntry } from '@/lib/snippets'
 import type { TerminalPrefs } from '@/lib/terminal-themes'
 import { cn } from '@/lib/utils'
@@ -301,25 +296,7 @@ function TypedHistory({ vaultId, hostAddress, onRunCommand }: {
   onRunCommand: (cmd: string) => void
 }) {
   const { t } = useT()
-  const historyKey = `${vaultId ?? ''}\0${hostAddress}`
-  const [state, setState] = useState<{ key: string; commands: InteractiveCommand[] }>(() => ({
-    key: historyKey,
-    commands: getInteractiveHistory(vaultId, hostAddress).slice().reverse(),
-  }))
-  const commands = state.key === historyKey
-    ? state.commands
-    : getInteractiveHistory(vaultId, hostAddress).slice().reverse()
-
-  useEffect(() => {
-    return subscribeInteractiveHistory((vault, host) => {
-      if (isInteractiveHistoryEvent(vaultId, hostAddress, vault, host)) {
-        setState({
-          key: historyKey,
-          commands: getInteractiveHistory(vaultId, hostAddress).slice().reverse(),
-        })
-      }
-    })
-  }, [historyKey, vaultId, hostAddress])
+  const commands = useInteractiveHistory(vaultId, hostAddress)
 
   if (commands.length === 0) {
     return (

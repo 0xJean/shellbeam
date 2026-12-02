@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import QRCode from 'qrcode'
+import { useEffect, useState } from 'react'
 import { Check, ChevronDown, Copy, Link2, Loader2, Play, QrCode, Radio, ScanLine, Smartphone } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { companionCopy } from '@/lib/locales/companion'
 import {
-  buildPairingQrPayload,
   COMPANION_OPEN_SCANNER_EVENT,
-  companionLocalEndpoints,
   companionServerStatus,
   companionSetServerEnabled,
   consumePendingMobileQrScan,
@@ -14,7 +11,7 @@ import {
   parsePairingQrPayload,
   type ParsedPairingLink,
 } from '@/lib/companion'
-import type { PeerRoute } from '@/lib/sync'
+import { routeKindLabel, useCompanionQrPayload } from '@/hooks/use-companion-store'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { isMobileDevice } from '@/lib/mobile-back'
 import { QrScannerModal } from '@/components/mobile/qr-scanner-modal'
@@ -40,8 +37,14 @@ export function CompanionQrCard({
   const { locale } = useT()
   const copy = companionCopy[locale] ?? companionCopy['zh-CN']
   const mobile = isMobileDevice()
-  const [routes, setRoutes] = useState<PeerRoute[]>([])
-  const [qrDataUrl, setQrDataUrl] = useState('')
+  const { routes, pairPayload, qrDataUrl } = useCompanionQrPayload({
+    deviceName,
+    serverRunning,
+    serverPort,
+    enabled: !mobile,
+    width: 280,
+    listenEndpoints: false,
+  })
   const [copied, setCopied] = useState(false)
   const [bridgeEnabled, setBridgeEnabled] = useState(true)
   const [expanded, setExpanded] = useState(mobile)
@@ -69,39 +72,13 @@ export function CompanionQrCard({
 
   useEffect(() => {
     let active = true
-    void companionLocalEndpoints().then((list) => {
-      if (active) setRoutes(list)
-    })
     void companionServerStatus().then((st) => {
       if (active) setBridgeEnabled(st.enabled)
     })
     return () => { active = false }
   }, [serverRunning, serverPort])
 
-  const pairPayload = useMemo(
-    () => buildPairingQrPayload({ routes, port: serverPort || 9123, deviceName }),
-    [routes, serverPort, deviceName],
-  )
-
-  useEffect(() => {
-    if (mobile || routes.length === 0) {
-      setQrDataUrl('')
-      return
-    }
-    let active = true
-    void QRCode.toDataURL(pairPayload, {
-      margin: 2,
-      width: 280,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
-      .then((url) => { if (active) setQrDataUrl(url) })
-      .catch(() => { if (active) setQrDataUrl('') })
-    return () => { active = false }
-  }, [mobile, pairPayload, routes.length])
-
-  const routeLabel = (kind: string) => (
-    kind === 'tailnet' ? copy.routeTailnet : kind === 'lan' ? copy.routeLan : copy.routeCustom
-  )
+  const routeLabel = (kind: string) => routeKindLabel(kind, copy)
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(pairPayload)
