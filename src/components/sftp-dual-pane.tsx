@@ -27,12 +27,14 @@ import type { HostProfile } from '@/lib/hosts'
 import type { SftpEntry } from '@/lib/sftp'
 import { useWorkspaceInventoryStates } from '@/lib/workspace-inventory-state'
 import {
+  formatSftpError,
   localListDir,
   localHomeDir,
   localReadFileB64,
   localDownloadPath,
   localWriteFileB64,
 } from '@/lib/sftp'
+import { fileToBase64, joinRemotePath, parentRemotePath } from '@/lib/remote-path'
 import { createRemoteFsClient } from '@/lib/remote-fs'
 import { fill } from '@/lib/locales/probe-install'
 import { sftpCopyFor } from '@/lib/locales/sftp-v3'
@@ -59,47 +61,13 @@ import { isMobileDevice } from '@/lib/mobile-back'
 
 const COMPACT_BREAKPOINT = 700
 
-function formatSftpError(err: unknown, locale: string): string {
-  const isZh = locale === 'zh-CN'
-  const raw = err instanceof Error ? err.message : String(err ?? '')
-  const trimmed = raw.trim()
-  let code = ''
-  let message = ''
-  const jsonStart = trimmed.indexOf('{')
-  if (jsonStart >= 0) {
-    try {
-      const parsed = JSON.parse(trimmed.slice(jsonStart)) as { code?: string; message?: string; detail?: string }
-      if (typeof parsed.code === 'string') code = parsed.code.toLowerCase()
-      if (typeof parsed.message === 'string') message = parsed.message
-    } catch { /* fall through to text match */ }
-  }
-  const haystack = `${code} ${message} ${trimmed}`.toLowerCase()
-  if (haystack.includes('host_key_unknown')) {
-    return isZh
-      ? '该主机 SSH 指纹尚未信任，请先通过终端连接一次以确认指纹。'
-      : 'Host SSH fingerprint is not trusted yet. Connect via Terminal once to verify it.'
-  }
-  if (haystack.includes('host_key_mismatch') || haystack.includes('host_key_changed')) {
-    return isZh
-      ? '该主机 SSH 指纹已变更，请先检查“已知主机”后再重新连接。'
-      : 'Host SSH fingerprint has changed. Verify it in Known Hosts before reconnecting.'
-  }
-  if (haystack.includes('auth') || haystack.includes('permission denied')) {
-    return isZh
-      ? '认证失败，请检查该主机的用户名、密码或私钥配置。'
-      : 'Authentication failed. Check username, password, or SSH key for this host.'
-  }
-  if (haystack.includes('timed out') || haystack.includes('timeout')) {
-    return isZh
-      ? '连接超时，请检查网络或目标主机 SSH 服务状态。'
-      : 'Connection timed out. Check network connectivity or SSH status on the host.'
-  }
-  if (haystack.includes('connection refused')) {
-    return isZh
-      ? '目标主机拒绝连接，请检查 SSH 端口是否正确。'
-      : 'Connection refused. Check the SSH port on this host.'
-  }
-  return message || trimmed || (isZh ? '文件操作失败' : 'File operation failed')
+function toggleSetValue(setter: React.Dispatch<React.SetStateAction<Set<string>>>, path: string) {
+  setter((prev) => {
+    const next = new Set(prev)
+    if (next.has(path)) next.delete(path)
+    else next.add(path)
+    return next
+  })
 }
 
 function useContainerWidth(ref: React.RefObject<HTMLElement | null>) {
@@ -322,30 +290,31 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
     void loadRemoteDir()
   }
 
-  async function transferToRemote() {
-    if (!remoteFs || localSelected.size === 0 || transferring) return
+  async function uploadBatch(
+    items: Array<{ fileName: string; size?: number; readContent: () => Promise<string> }>,
+    totalCount: number,
+    doneSuffix = '',
+  ) {
+    if (!remoteFs || items.length === 0 || transferring) return
     setTransferring(true)
     setTransferStatus('')
     let done = 0
-    const selectedFiles = [...localSelected].flatMap((localPath) => {
-      const entry = localEntries.find((e) => e.path === localPath)
-      return entry && !entry.isDir ? [{ localPath, entry }] : []
-    })
-    const batch = queueTransfers('upload', selectedFiles.map(({ entry }) => entry))
+    const batch = queueTransfers('upload', items.map(({ fileName, size }) => ({ fileName, size })))
     let settled = false
     try {
-      const files = selectedFiles.map(({ localPath, entry }, index) => {
-        const targetPath = remoteDir.endsWith('/') ? `${remoteDir}${entry.fileName}` : `${remoteDir}/${entry.fileName}`
-        return { remotePath: targetPath, transferId: batch[index], readContent: async () => {
+      const files = items.map((item, index) => ({
+        remotePath: joinRemotePath(remoteDir, item.fileName),
+        transferId: batch[index],
+        readContent: async () => {
           startTransfer(batch, batch[index])
-          setTransferStatus(`Uploading ${entry.fileName}... (${++done}/${localSelected.size})`)
-          return localReadFileB64(localPath)
-        } }
-      })
+          setTransferStatus(`Uploading ${item.fileName}... (${++done}/${totalCount})`)
+          return item.readContent()
+        },
+      }))
       if (!await remoteFs.uploadFiles(files)) { settleBatch(batch, 'stopped'); settled = true; setTransferStatus(t('files.operation.cancelled')); return }
       settleBatch(batch, 'done')
       settled = true
-      setTransferStatus(`Uploaded ${done} file(s)`)
+      setTransferStatus(`Uploaded ${done} file(s)${doneSuffix}`)
       await loadRemoteDir()
     } catch (err) {
       if (!settled) settleBatch(batch, 'failed')
@@ -353,6 +322,17 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
     } finally {
       setTransferring(false)
     }
+  }
+
+  async function transferToRemote() {
+    if (!remoteFs || localSelected.size === 0 || transferring) return
+    const selectedFiles = [...localSelected].flatMap((localPath) => {
+      const entry = localEntries.find((e) => e.path === localPath)
+      return entry && !entry.isDir
+        ? [{ fileName: entry.fileName, size: entry.size, readContent: () => localReadFileB64(localPath) }]
+        : []
+    })
+    await uploadBatch(selectedFiles, localSelected.size)
   }
 
   async function transferToLocal() {
@@ -387,23 +367,13 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
   }
 
   function localGoUp() {
-    const parts = localDir.replace(/\/$/, '').split('/')
-    if (parts.length > 1) {
-      parts.pop()
-      const next = parts.join('/') || '/'
-      setLocalDir(next)
-      void loadLocalDir(next)
-    }
+    const next = parentRemotePath(localDir)
+    if (next !== localDir) { setLocalDir(next); void loadLocalDir(next) }
   }
 
   function remoteGoUp() {
-    const parts = remoteDir.replace(/\/$/, '').split('/')
-    if (parts.length > 1) {
-      parts.pop()
-      const next = parts.join('/') || '/'
-      setRemoteDir(next)
-      void loadRemoteDir(next)
-    }
+    const next = parentRemotePath(remoteDir)
+    if (next !== remoteDir) { setRemoteDir(next); void loadRemoteDir(next) }
   }
 
   function handleLocalEnter(path: string) {
@@ -481,35 +451,13 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
   }
 
   async function handleDropUpload(files: FileList) {
-    if (!remoteFs || !remoteConnected || files.length === 0 || transferring) return
-    setTransferring(true)
-    setTransferStatus('')
-    let done = 0
-    const dropped = Array.from(files)
-    const batch = queueTransfers('upload', dropped.map((file) => ({ fileName: file.name, size: file.size })))
-    let settled = false
-    try {
-      const uploads = dropped.map((file, index) => {
-        const targetPath = remoteDir.endsWith('/') ? `${remoteDir}${file.name}` : `${remoteDir}/${file.name}`
-        return { remotePath: targetPath, transferId: batch[index], readContent: async () => {
-          startTransfer(batch, batch[index])
-          setTransferStatus(`Uploading ${file.name}... (${++done}/${files.length})`)
-          const bytes = new Uint8Array(await file.arrayBuffer())
-          let binary = ''
-          for (let j = 0; j < bytes.length; j++) binary += String.fromCharCode(bytes[j])
-          return btoa(binary)
-        } }
-      })
-      if (!await remoteFs.uploadFiles(uploads)) { settleBatch(batch, 'stopped'); settled = true; setTransferStatus(t('files.operation.cancelled')); return }
-      settleBatch(batch, 'done')
-      settled = true
-      setTransferStatus(`Uploaded ${done} file(s) via drag & drop`)
-      await loadRemoteDir()
-    } catch (err) {
-      if (!settled) settleBatch(batch, 'failed')
-      setTransferStatus(`Upload error: ${err}`)
-    }
-    finally { setTransferring(false) }
+    if (!remoteConnected || files.length === 0) return
+    const dropped = Array.from(files).map((file) => ({
+      fileName: file.name,
+      size: file.size,
+      readContent: () => fileToBase64(file),
+    }))
+    await uploadBatch(dropped, files.length, ' via drag & drop')
   }
 
   const remotePlaceholder = !remoteConnected ? (
@@ -535,12 +483,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       onRefresh={() => void loadLocalDir()}
       onGoUp={localGoUp}
       onEnterDir={handleLocalEnter}
-      onToggleSelect={(p) => setLocalSelected((prev) => {
-        const next = new Set(prev)
-        if (next.has(p)) next.delete(p)
-        else next.add(p)
-        return next
-      })}
+      onToggleSelect={(p) => toggleSetValue(setLocalSelected, p)}
       onSelectAll={() => setLocalSelected(new Set(localEntries.map((e) => e.path)))}
       onClearSelection={() => setLocalSelected(new Set())}
       filter={localFilter}
@@ -565,12 +508,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       onRefresh={() => void loadRemoteDir()}
       onGoUp={remoteGoUp}
       onEnterDir={handleRemoteEnter}
-      onToggleSelect={(p) => setRemoteSelected((prev) => {
-        const next = new Set(prev)
-        if (next.has(p)) next.delete(p)
-        else next.add(p)
-        return next
-      })}
+      onToggleSelect={(p) => toggleSetValue(setRemoteSelected, p)}
       onSelectAll={() => setRemoteSelected(new Set(remoteEntries.map((e) => e.path)))}
       onClearSelection={() => setRemoteSelected(new Set())}
       filter={remoteFilter}

@@ -74,58 +74,47 @@ export interface SftpStandardError {
   raw: string
 }
 
-function inferFallbackCode(raw: string) {
-  const lowered = raw.toLowerCase()
-  if (lowered.includes('auth')) return 'auth_failed'
-  if (lowered.includes('permission denied') || lowered.includes('denied')) return 'permission_denied'
-  if (lowered.includes('no such file') || lowered.includes('not found')) return 'not_found'
-  if (lowered.includes('timeout') || lowered.includes('timed out')) return 'timeout'
-  if (lowered.includes('tcp') || lowered.includes('handshake') || lowered.includes('network') || lowered.includes('connection')) {
-    return 'network_error'
-  }
-  if (lowered.includes('required') || lowered.includes('invalid')) return 'validation_error'
-  return 'unknown_error'
-}
-
-function inferRetryable(code: string) {
-  return code === 'network_error' || code === 'timeout' || code === 'unknown_error'
-}
-
-function extractJsonPayload(raw: string): Record<string, unknown> | null {
-  const candidates = [raw.trim(), raw.replace(/^Error:\s*/, '').trim()]
-  const match = raw.match(/\{[\s\S]*\}$/)
-  if (match) candidates.push(match[0].trim())
-  for (const candidate of candidates) {
+export function formatSftpError(err: unknown, locale: string): string {
+  const isZh = locale === 'zh-CN'
+  const raw = err instanceof Error ? err.message : String(err ?? '')
+  const trimmed = raw.trim()
+  let code = ''
+  let message = ''
+  const jsonStart = trimmed.indexOf('{')
+  if (jsonStart >= 0) {
     try {
-      const parsed = JSON.parse(candidate)
-      if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>
-    } catch {
-      // ignore and try next candidate
-    }
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as { code?: string; message?: string; detail?: string }
+      if (typeof parsed.code === 'string') code = parsed.code.toLowerCase()
+      if (typeof parsed.message === 'string') message = parsed.message
+    } catch { /* fall through to text match */ }
   }
-  return null
-}
-
-export function normalizeSftpError(error: unknown): SftpStandardError {
-  const raw = String(error)
-  const payload = extractJsonPayload(raw)
-  if (payload) {
-    const code = typeof payload.code === 'string' ? payload.code : inferFallbackCode(raw)
-    const source = typeof payload.source === 'string' ? payload.source : 'unknown'
-    const message = typeof payload.message === 'string' ? payload.message : 'SFTP operation failed'
-    const detail = typeof payload.detail === 'string' ? payload.detail : undefined
-    const retryable = typeof payload.retryable === 'boolean' ? payload.retryable : inferRetryable(code)
-    return { code, source, retryable, message, detail, raw }
+  const haystack = `${code} ${message} ${trimmed}`.toLowerCase()
+  if (haystack.includes('host_key_unknown')) {
+    return isZh
+      ? '该主机 SSH 指纹尚未信任，请先通过终端连接一次以确认指纹。'
+      : 'Host SSH fingerprint is not trusted yet. Connect via Terminal once to verify it.'
   }
-  const code = inferFallbackCode(raw)
-  return {
-    code,
-    source: 'unknown',
-    retryable: inferRetryable(code),
-    message: 'SFTP operation failed',
-    detail: raw,
-    raw,
+  if (haystack.includes('host_key_mismatch') || haystack.includes('host_key_changed')) {
+    return isZh
+      ? '该主机 SSH 指纹已变更，请先检查“已知主机”后再重新连接。'
+      : 'Host SSH fingerprint has changed. Verify it in Known Hosts before reconnecting.'
   }
+  if (haystack.includes('auth') || haystack.includes('permission denied')) {
+    return isZh
+      ? '认证失败，请检查该主机的用户名、密码或私钥配置。'
+      : 'Authentication failed. Check username, password, or SSH key for this host.'
+  }
+  if (haystack.includes('timed out') || haystack.includes('timeout')) {
+    return isZh
+      ? '连接超时，请检查网络或目标主机 SSH 服务状态。'
+      : 'Connection timed out. Check network connectivity or SSH status on the host.'
+  }
+  if (haystack.includes('connection refused')) {
+    return isZh
+      ? '目标主机拒绝连接，请检查 SSH 端口是否正确。'
+      : 'Connection refused. Check the SSH port on this host.'
+  }
+  return message || trimmed || (isZh ? '文件操作失败' : 'File operation failed')
 }
 
 export async function sftpListDir(payload: SftpRequest) {

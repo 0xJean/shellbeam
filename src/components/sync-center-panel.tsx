@@ -36,7 +36,8 @@ import { cn } from '@/lib/utils'
 import { PairDialog, ScanningView, PairingView, ConfirmingView, IncomingPairView, ConnectFailedView, type PairStep } from './sync-pairing-views'
 import { SyncPeerDetail } from './sync-peer-detail'
 import { CompanionQrCard } from './companion-qr-card'
-import { companionAddPeerRoute, openCompanionCenter, type ParsedPairingLink } from '@/lib/companion'
+import { openCompanionCenter, type ParsedPairingLink } from '@/lib/companion'
+import { buildDirectPairTargets, saveExtraPeerRoutes, type PendingExtraRoutes } from '@/hooks/use-companion-store'
 import { companionCopy } from '@/lib/locales/companion'
 import { isMobileDevice } from '@/lib/mobile-back'
 type SyncView = 'home' | 'scanning' | 'pairing' | 'confirming' | 'incoming' | 'peer-detail' | 'connect-failed'
@@ -262,27 +263,13 @@ export function SyncCenterPanel({
   // Incoming pair requests are handled globally by PcLayout so they appear on any page
   // (including when scanning from the top-bar quick-connect QR popover).
 
-  const pendingExtraRoutesRef = useRef<{
-    hosts: string[]
-    port: number
-    irohId?: string
-    relayUrl?: string
-  } | null>(null)
+  const pendingExtraRoutesRef = useRef<PendingExtraRoutes | null>(null)
 
   async function handleDirectPair(parsed: ParsedPairingLink) {
     if (!serverRunning) {
       try { await onStartServer() } catch { /* ignore */ }
     }
-    const targets: Array<{ host: string; port: number }> = parsed.hosts.map((host) => ({
-      host,
-      port: parsed.port,
-    }))
-    if (parsed.irohId) {
-      const irohHost = parsed.relayUrl
-        ? `iroh://${parsed.irohId}?relay=${encodeURIComponent(parsed.relayUrl)}`
-        : `iroh://${parsed.irohId}`
-      targets.push({ host: irohHost, port: 1 })
-    }
+    const targets = buildDirectPairTargets(parsed)
     pendingExtraRoutesRef.current = {
       hosts: parsed.hosts,
       port: parsed.port,
@@ -327,25 +314,7 @@ export function SyncCenterPanel({
       const extra = pendingExtraRoutesRef.current
       pendingExtraRoutesRef.current = null
       if (extra && event.payload?.peerDeviceId) {
-        const saves: Array<Promise<unknown>> = extra.hosts.map((host) =>
-          companionAddPeerRoute({
-            peerDeviceId: event.payload.peerDeviceId,
-            host,
-            port: extra.port,
-          }).catch(() => {}),
-        )
-        if (extra.irohId) {
-          saves.push(
-            companionAddPeerRoute({
-              peerDeviceId: event.payload.peerDeviceId,
-              host: extra.irohId,
-              port: 1,
-              kind: 'iroh',
-              label: extra.relayUrl,
-            }).catch(() => {}),
-          )
-        }
-        void Promise.all(saves).then(() => void onRefresh())
+        void saveExtraPeerRoutes(event.payload.peerDeviceId, extra).then(() => void onRefresh())
       }
       setGeneratedPin('')
       setOutgoingSessionId('')

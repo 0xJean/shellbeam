@@ -26,7 +26,7 @@ import {
   Sun,
   Moon,
 } from 'lucide-react'
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AppUpdateReminder } from '@/components/app-update'
 import { useAppUpdateReminderVersion } from '@/lib/app-update'
 import { cn } from '@/lib/utils'
@@ -37,17 +37,7 @@ import { useViewportTier } from '@/lib/viewport'
 import { useBarLayout } from '@/lib/bar-layout'
 import { syncBackupCopy } from '@/lib/locales/sync-backup-v3'
 import { companionCopy } from '@/lib/locales/companion'
-import {
-  EMPTY_COMPANION_SERVER,
-  EMPTY_COMPANION_STATUS,
-  EMPTY_COMPANION_WORKSPACE,
-  getCompanionServerSnapshot,
-  getCompanionStatusSnapshot,
-  getCompanionWorkspaceSnapshot,
-  subscribeCompanionServer,
-  subscribeCompanionStatus,
-  subscribeCompanionWorkspace,
-} from '@/lib/companion'
+import { useCompanionServer, useCompanionStatus, useCompanionWorkspace } from '@/hooks/use-companion-store'
 import { PanelResizeHandle } from '@/components/ui/panel-resize-handle'
 import { useResizablePanel } from '@/hooks/use-resizable-panel'
 import logoSrc from '@/assets/logo.png'
@@ -164,21 +154,9 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
     })
   }
 
-  const companionServer = useSyncExternalStore(
-    subscribeCompanionServer,
-    getCompanionServerSnapshot,
-    () => EMPTY_COMPANION_SERVER,
-  )
-  const companionStatus = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
-  const companionWorkspace = useSyncExternalStore(
-    subscribeCompanionWorkspace,
-    getCompanionWorkspaceSnapshot,
-    () => EMPTY_COMPANION_WORKSPACE,
-  )
+  const companionServer = useCompanionServer()
+  const companionStatus = useCompanionStatus()
+  const companionWorkspace = useCompanionWorkspace()
   const navResize = useResizablePanel({
     storageKey: 'pcNavSidebar',
     defaultSize: 224,
@@ -434,11 +412,7 @@ interface MobileBottomNavProps {
 export function MobileBottomNav({ activeNav, onNavChange, sessionCount = 0, onOpenSearch, theme, onToggleTheme }: MobileBottomNavProps) {
   const { t } = useT()
   const updateReminder = useAppUpdateReminderVersion()
-  const companionStatus = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
+  const companionStatus = useCompanionStatus()
   const companionConnected = companionStatus.state === 'connected'
   const { verticalBarEdge } = useBarLayout()
   // iPhone Duo puts bars in a vertical strip on the outer display and in inner landscape (>= 768px too).

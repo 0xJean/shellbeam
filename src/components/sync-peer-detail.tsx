@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { useT } from '@/lib/i18n'
 import {
   Smartphone,
@@ -28,12 +28,10 @@ import {
   companionConnect,
   companionDisconnect,
   companionSetPeerPermissions,
-  EMPTY_COMPANION_STATUS,
   formatCompanionError,
-  getCompanionStatusSnapshot,
   parsePairingQrPayload,
-  subscribeCompanionStatus,
 } from '@/lib/companion'
+import { useCompanionStatus } from '@/hooks/use-companion-store'
 import { cn } from '@/lib/utils'
 import { Switch } from './sync-widgets'
 
@@ -65,11 +63,7 @@ export function SyncPeerDetail({
   const copy = syncBackupCopy[locale] ?? syncBackupCopy['zh-CN']
   const vaultCopy = syncVaultCopy[locale] ?? syncVaultCopy['zh-CN']
   const compCopy = companionCopy[locale] ?? companionCopy['zh-CN']
-  const companionStatus = useSyncExternalStore(
-    subscribeCompanionStatus,
-    getCompanionStatusSnapshot,
-    () => EMPTY_COMPANION_STATUS,
-  )
+  const companionStatus = useCompanionStatus()
   const isThisPeerBridged = companionStatus.state === 'connected' && companionStatus.peerDeviceId === peer.peerDeviceId
   const [bridgeBusy, setBridgeBusy] = useState(false)
   const [bridgeError, setBridgeError] = useState('')

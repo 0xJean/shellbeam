@@ -9,20 +9,7 @@ import type { WorkspaceAppId } from '@/lib/workspace'
 import { ChevronLeft, Copy, Search } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { WorkspaceAssetInventoryApp } from './workspace-asset-inventory-app'
-import { WorkspaceBrowserApp } from './workspace-browser-app'
-import { WorkspaceEmptyApp } from './workspace-empty-app'
-import { WorkspaceFileSystemApp } from './workspace-file-system-app'
-import { WorkspaceFileTransferApp } from './workspace-file-transfer-app'
-import { WorkspaceLogsApp } from './workspace-logs-app'
-import { WorkspaceProcessesApp } from './workspace-processes-app'
-import { WorkspaceServicesApp } from './workspace-services-app'
-import { WorkspaceToolManagerApp } from './workspace-tool-manager-app'
-import { DockerOpsPanel } from './docker-ops-panel'
-import { ScheduledTasksPanel } from './scheduled-tasks-panel'
-import { SitesSslPanel } from '../sites-ssl-panel'
-import { WorkspaceChartsApp } from './workspace-charts-app'
-import { NetworkOpsPanel } from './network-ops-panel'
+import { WorkspaceAppContent } from './workspace-app-content'
 import { ProviderHistoryDisclosure } from './provider-history-panel'
 import { WorkspaceRecommendationsPanel } from './workspace-recommendations-panel'
 import { WorkspaceStatusCards } from './workspace-status-cards'
@@ -89,80 +76,29 @@ export function WorkspaceMobileShell({
   const activeHost = sessionVaultMismatch ? null : resolveHostForDisplay(hosts, hostId, hostAddress)
   const inventoryStates = useWorkspaceInventoryStates()
   const networkByAddress = useHostNetworkMetadata(hosts.map((host) => host.address))
-  const content = (() => {
-    if (sessionVaultMismatch && activeApp !== 'terminal') return <SessionVaultMismatchCard sessionId={sessionId} onContinueInTerminal={() => onSelectApp('terminal')} />
-    if (activeApp === 'assetInventory') {
-      if (resolveAuthSecret) {
-        return <WorkspaceAssetInventoryApp activeVaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} presentation="mobile" onOpenTerminal={onOpenTerminal} onOpenProviderConsole={onOpenProviderConsole} onEditHost={onEditHost} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'fileTransfer') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceFileTransferApp vaultId={activeVaultId} presentation="mobile" selectedHostId={hostId} selectedHostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'fileSystem') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceFileSystemApp vaultId={activeVaultId} presentation="mobile" sessionId={sessionId} selectedHostId={hostId} selectedHostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'processes') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceProcessesApp onOpenTerminal={openDiagnosticTerminal} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'services') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceServicesApp onOpenLogs={openDiagnosticLogs} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'network') {
-      if (activeHost && resolveAuthSecret) return <NetworkOpsPanel host={activeHost} vaultId={activeVaultId} resolveAuthSecret={resolveAuthSecret} onOpenServices={() => onSelectApp('services')} onOpenLogs={() => openDiagnosticLogs('')} onOpenTerminal={openDiagnosticTerminal} />
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'toolManager') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceToolManagerApp vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} onOpenTerminal={onOpenTerminal} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'logs') {
-      if ((hostId || hostAddress) && resolveAuthSecret) {
-        return <WorkspaceLogsApp key={`${activeVaultId ?? ""}:${hostId ?? hostAddress}:${diagnosticLogUnit}`} initialUnit={diagnosticLogUnit} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'docker') {
-      if (activeHost && resolveAuthSecret) {
-        return <DockerOpsPanel host={activeHost} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'charts') {
-      return activeHost ? <WorkspaceChartsApp host={activeHost} vaultId={activeVaultId} /> : <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'sitesSsl') {
-      if (activeHost && resolveAuthSecret) {
-        return <SitesSslPanel host={activeHost} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'scheduledTasks') {
-      if (activeHost && resolveAuthSecret) {
-        return <ScheduledTasksPanel activeVaultId={activeVaultId} host={activeHost} resolveAuthSecret={resolveAuthSecret} />
-      }
-      return <WorkspaceEmptyApp app={activeApp} />
-    }
-    if (activeApp === 'browser') {
-      return <WorkspaceBrowserApp sessionId={sessionId} visible={surfaceVisible} onCloseRequest={onBrowserCloseRequest ?? (() => onSelectApp('overview'))} />
-    }
-    return <WorkspaceEmptyApp app={activeApp} />
-  })()
+  const content = (
+    <WorkspaceAppContent
+      app={activeApp}
+      presentation="mobile"
+      sessionId={sessionId}
+      sessionVaultMismatch={sessionVaultMismatch}
+      activeVaultId={activeVaultId}
+      hostId={hostId}
+      hostAddress={hostAddress}
+      activeHost={activeHost}
+      hosts={hosts}
+      surfaceVisible={surfaceVisible}
+      diagnosticLogUnit={diagnosticLogUnit}
+      resolveAuthSecret={resolveAuthSecret}
+      onSelectApp={onSelectApp}
+      onOpenTerminal={onOpenTerminal}
+      onOpenProviderConsole={onOpenProviderConsole}
+      onEditHost={onEditHost}
+      onBrowserCloseRequest={onBrowserCloseRequest}
+      openDiagnosticLogs={openDiagnosticLogs}
+      openDiagnosticTerminal={openDiagnosticTerminal}
+    />
+  )
 
   const isOverview = activeApp === 'overview'
   const metricsHost = sessionVaultMismatch ? null : resolveWorkspaceMetricsHost(hosts, { selectedHostId: hostId, hostAddress, vaultId: activeVaultId }) ?? null
