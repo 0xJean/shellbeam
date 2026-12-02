@@ -145,6 +145,7 @@ describe('batch canonical result closure', () => {
 describe('multi-host operations', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.mocked(runWorkspaceRemoteCommand).mockReset()
   })
 
   it('requires an explicit bounded host selection', () => {
