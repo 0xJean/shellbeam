@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  SquareTerminal, FolderOpen, ArrowLeftRight, Sparkles, Activity, RefreshCw, Code2, Cable,
-  ArrowLeft, ArrowRight, Check, Eye, EyeOff, Loader2, Lock, Plus, QrCode, ShieldAlert,
+  Activity, ArrowLeft, ArrowLeftRight, ArrowRight, BookOpen, Cable, Check, ChevronDown,
+  CircleCheck, Code2, Eye, EyeOff, FileInput, FolderOpen, Globe2, LayoutGrid, Loader2,
+  LockKeyhole, Moon, Plus, QrCode, RefreshCw, Route, ShieldAlert, Sparkles, SquareTerminal, Sun, Vault,
+  type LucideIcon,
 } from 'lucide-react'
-import { useT } from '@/lib/i18n'
+import { LOCALE_OPTIONS, useT, type LocalePreference } from '@/lib/i18n'
 import { welcomeLockCopy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { useApp } from '@/contexts/app-context'
@@ -13,7 +15,11 @@ import { parseSshConfig, isGitHostingHost, type SshConfigEntry } from '@/lib/hos
 import { updateVault } from '@/lib/vaults'
 import { claimVaultSetup, useVaultSetupSubmit } from '@/lib/vault-setup-handoff'
 import { SshImportDialog } from '@/components/ssh-import-dialog'
+import { WelcomeVault } from './welcome-vault'
+import { useMobileBackHandler } from '@/lib/mobile-back'
+import { WelcomeIllustration } from '@/components/welcome-illustration'
 import logoUrl from '@/assets/logo.png'
+import '@/styles/welcome.css'
 
 type Copy = (typeof welcomeLockCopy)[keyof typeof welcomeLockCopy]
 type Choice = 'import' | 'manual' | 'sync'
@@ -30,7 +36,7 @@ const FEATURES = [
 ] as const
 
 const STRENGTH_COLOR = ['', 'var(--workspace-status-bad)', 'var(--workspace-status-warn)', 'var(--workspace-primary-500)', 'var(--workspace-status-good)']
-const PREVIEW_COUNT = 5
+const PREVIEW_COUNT = 3
 
 function passwordStrength(pw: string, c: Copy) {
   if (!pw) return { level: 0, label: '' }
@@ -46,10 +52,88 @@ function passwordStrength(pw: string, c: Copy) {
   return { level: 4, label: c.strong }
 }
 
-const inputShell = 'flex h-10 items-center gap-2 rounded-lg border border-[color:var(--workspace-border-soft)] bg-[color:var(--workspace-surface-900)] px-3 focus-within:border-[color:var(--workspace-primary-500)] focus-within:ring-2 focus-within:ring-[color:var(--workspace-accent-subtle)]'
-const inputBare = 'min-w-0 flex-1 bg-transparent text-sm text-[color:var(--workspace-text-strong)] outline-none placeholder:text-[color:var(--workspace-text-subtle)] disabled:opacity-60'
-const primaryBtn = 'inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[color:var(--workspace-primary-500)] px-5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
-const linkBtn = 'text-xs text-[color:var(--workspace-text-muted)] transition-colors hover:text-[color:var(--workspace-text-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--workspace-primary-500)]'
+const introQuery = '(max-width: 879px), (max-height: 540px)'
+function subscribeIntro(change: () => void) {
+  const media = window.matchMedia?.(introQuery)
+  media?.addEventListener('change', change)
+  return () => media?.removeEventListener('change', change)
+}
+function compactIntro() {
+  return window.matchMedia?.(introQuery).matches ?? false
+}
+
+function WelcomeHero({ c, hosts, children }: { c: Copy; hosts: boolean; children?: ReactNode }) {
+  const { t } = useT()
+  const [expanded, setExpanded] = useState(false)
+
+  return (
+    <aside className="welcome-hero">
+      <div className="welcome-scene">
+        <div className="relative">
+          {hosts ? <WelcomeIllustration hosts /> : <WelcomeVault openLabel={c.openSafe} closeLabel={c.closeSafe} />}
+          <ul id="welcome-features" hidden={!expanded} className="welcome-features">
+            {FEATURES.map(({ icon: Icon, titleKey }) => (
+              <li key={titleKey} className="flex items-center gap-2.5">
+                <Icon size={17} className="shrink-0 text-sky-300" />{t(titleKey)}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <h2 className="text-[clamp(24px,2.4vw,34px)] font-semibold tracking-tight">{hosts ? c.title : c.vaultTitle}</h2>
+        <p className="mx-auto mt-3 max-w-[86%] text-balance text-sm leading-relaxed text-blue-100/80">{hosts ? c.intro : c.vaultIntro}</p>
+        {children}
+        <button type="button" aria-expanded={expanded} aria-controls="welcome-features"
+          className="mt-5 inline-flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] text-sky-200 hover:bg-white/10 hover:text-white"
+          onClick={() => setExpanded(!expanded)}>
+          <LayoutGrid size={15} />{expanded ? c.hideFeatures : c.features}
+          <ChevronDown size={14} className={expanded ? 'rotate-180' : ''} />
+        </button>
+      </div>
+    </aside>
+  )
+}
+
+function WelcomeToolbar({ onBack, onSkip }: { onBack?: () => void; onSkip?: () => void }) {
+  const { t, locale, preference, setLocale } = useT()
+  const { theme, toggleTheme } = useApp()
+  return (
+    <header className="welcome-toolbar">
+      {onBack && <button type="button" aria-label={welcomeLockCopy[locale].backToIntro} onClick={onBack} className="entry-return"><ArrowLeft size={20} /></button>}
+      <div className="welcome-brand">
+        <img src={logoUrl} alt="" className="w-10" />ShellBeam
+      </div>
+      {onSkip && <button type="button" className="entry-skip" onClick={onSkip}>{t('guide.skip')}</button>}
+      <div className="welcome-options flex items-center gap-2 text-[color:var(--workspace-text)]">
+        <label className="relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium hover:bg-[color:var(--workspace-surface-800)]">
+          <Globe2 size={16} />{LOCALE_OPTIONS.find(item => item.value === locale)?.label}<ChevronDown size={14} />
+          <select aria-label={t('settings.language')} value={preference} onChange={event => setLocale(event.target.value as LocalePreference)}
+            className="absolute inset-0 w-full cursor-pointer opacity-0">
+            <option value="system">{t('settings.languageSystem')}</option>
+            {LOCALE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <span className="h-4 w-px bg-[color:var(--workspace-border-soft)]" />
+        <button type="button" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[color:var(--workspace-surface-800)]"
+          onClick={toggleTheme} aria-label={t('cmdPalette.toggleTheme')} title={t('cmdPalette.toggleTheme')}>
+          {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+        </button>
+      </div>
+    </header>
+  )
+}
+
+function SetupProgress({ c, step }: { c: Copy; step: 1 | 2 }) {
+  return (
+    <ol className="welcome-steps">
+      <li aria-current={step === 1 ? 'step' : undefined}>
+        <span>{step === 2 ? <Check size={15} strokeWidth={2.5} /> : 1}</span>{c.step1}
+      </li>
+      <li aria-current={step === 2 ? 'step' : undefined}>
+        <span>2</span>{c.step2}
+      </li>
+    </ol>
+  )
+}
 
 export function WelcomePage({ onDismiss, onOpenGuide }: { onDismiss: () => void; onOpenGuide: () => void }) {
   const { t, locale } = useT()
@@ -57,95 +141,104 @@ export function WelcomePage({ onDismiss, onOpenGuide }: { onDismiss: () => void;
   const vault = useVault()
   const [view, setView] = useState<1 | 2 | null>(null)
   const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [choice, setChoice] = useState<Choice | null>(null)
 
   useEffect(() => claimVaultSetup(), [])
 
-  const vaultReady = !!vault.vaultStatusState?.initialized
-  const current = view ?? (vaultReady ? 2 : 1)
-  const vaultName = vault.vaults.find((item) => item.id === vault.activeVaultId)?.name ?? ''
-
-  const footer = (
-    <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-      <button type="button" onClick={onOpenGuide} className={`${linkBtn} font-medium text-[color:var(--workspace-accent-text)]`}>{t('guide.start')}</button>
-      <span className="text-[color:var(--workspace-text-subtle)]">·</span>
-      <button data-testid="welcome-enter" type="button" onClick={onDismiss} className={linkBtn}>{t('guide.skip')}</button>
-    </div>
-  )
+  // The gate publishes "initialized" before an optional rename has finished.
+  const current = busy ? 1 : view ?? (vault.vaultStatusState?.initialized ? 2 : 1)
+  const compact = useSyncExternalStore(subscribeIntro, compactIntro, () => false)
+  const [entered, setEntered] = useState(false)
+  const canIntroduce = compact && current === 1 && !vault.vaultStatusState?.initialized && !busy
+  const intro = canIntroduce && !entered
+  const backToIntro = () => setEntered(false)
+  useMobileBackHandler(canIntroduce && entered, backToIntro)
+  const vaultName = vault.vaults.find(item => item.id === vault.activeVaultId)?.name ?? ''
 
   return (
-    <div className="fixed inset-0 z-[9999] flex overflow-hidden bg-[color:var(--workspace-surface-950)] text-[color:var(--workspace-text)]" style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)', paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)' }}>
-      <aside className="hidden w-[min(500px,40%)] shrink-0 flex-col border-r border-[color:var(--workspace-border-soft)] bg-[color:var(--workspace-surface-900)] px-12 pb-10 pt-16 md:flex">
-        <img src={logoUrl} alt="ShellBeam" className="h-[52px] w-[52px] rounded-xl" />
-        <h1 className="mt-7 text-[28px] font-bold tracking-tight text-[color:var(--workspace-text-strong)]">{c.title}</h1>
-        <p className="mt-3 text-sm leading-relaxed text-[color:var(--workspace-text-muted)]">{c.intro}</p>
-        <ol className="mt-9 space-y-2">
-          <StepItem n={1} state={vaultReady ? 'done' : current === 1 ? 'active' : 'todo'} title={c.step1} sub={c.step1Sub} />
-          <StepItem n={2} state={current === 2 ? 'active' : 'todo'} title={c.step2} sub={c.step2Sub} />
-          <StepItem n={3} state="todo" title={c.step3} sub={c.step3Sub} />
-        </ol>
-        <div className="mt-auto grid grid-cols-2 gap-x-4 gap-y-3 border-t border-[color:var(--workspace-border-soft)] pt-6">
-          {FEATURES.map((f) => (
-            <div key={f.titleKey} className="flex min-w-0 items-center gap-2 text-[13px] text-[color:var(--workspace-text)]">
-              <f.icon className="h-4 w-4 shrink-0 text-[color:var(--workspace-accent-text)]" />
-              <span className="truncate">{t(f.titleKey)}</span>
-            </div>
-          ))}
-        </div>
-      </aside>
-
-      <main className="flex min-w-0 flex-1 justify-center overflow-y-auto px-6 py-12">
-        <div className="my-auto w-full max-w-[500px]">
+    <div className="welcome" lang={locale} data-intro={intro || undefined} data-step={current}>
+      <WelcomeToolbar onBack={canIntroduce && entered ? backToIntro : undefined} onSkip={intro ? onDismiss : undefined} />
+      {(!compact || intro) && <WelcomeHero c={c} hosts={current === 2}>
+        {intro && <div className="entry-controls">
+          <button type="button" className="welcome-primary entry-next" onClick={() => setEntered(true)}>{c.createTitle}<ArrowRight size={18} /></button>
+          <button type="button" className="entry-lesson" onClick={onOpenGuide}><BookOpen size={16} />{t('guide.start')}</button>
+        </div>}
+      </WelcomeHero>}
+      <main className="welcome-main" key={current} hidden={intro} onFocusCapture={() => setEntered(true)}>
+        <div className="welcome-content">
+          <SetupProgress c={c} step={current} />
+          <span className="sr-only" role="status">{fill(c.stepOf, { n: current })}</span>
           {current === 1
-            ? <VaultStep c={c} vaultName={vaultName} onCreated={(warning) => { setNotice(warning); setView(2) }} onContinue={() => setView(2)} footer={footer} />
-            : <HostStep c={c} notice={notice} onBack={() => setView(1)} onDismiss={onDismiss} footer={footer} />}
+            ? <VaultStep c={c} vaultName={vaultName} busy={busy} setBusy={setBusy}
+                onContinue={(warning) => { setNotice(warning); setView(2) }} />
+            : <HostStep c={c} notice={notice} choice={choice} onChoice={setChoice} onBack={() => setView(1)} onDismiss={onDismiss} />}
+          <footer className="welcome-footer">
+            <button type="button" disabled={busy} onClick={onOpenGuide}><BookOpen size={15} />{t('guide.start')}</button>
+            <span className="h-3 w-px bg-[color:var(--workspace-border-strong)]" />
+            <button type="button" disabled={busy} data-testid="welcome-enter" onClick={onDismiss}>{t('guide.skip')}</button>
+          </footer>
         </div>
       </main>
     </div>
   )
 }
 
-function StepItem({ n, state, title, sub }: { n: number; state: 'done' | 'active' | 'todo'; title: string; sub: string }) {
+function StepHeader({ title, desc }: { title: string; desc: string }) {
   return (
-    <li aria-current={state === 'active' ? 'step' : undefined}
-      className={`flex items-center gap-3.5 rounded-xl px-3.5 py-3 ${state === 'active' ? 'bg-[color:var(--workspace-surface-800)]' : ''}`}>
-      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-        state === 'done' ? 'bg-[color:var(--workspace-status-good)] text-white'
-          : state === 'active' ? 'bg-[color:var(--workspace-primary-500)] text-white'
-            : 'border border-[color:var(--workspace-border-strong)] text-[color:var(--workspace-text-muted)]'}`}>
-        {state === 'done' ? <Check className="h-4 w-4" /> : n}
-      </span>
-      <div className="min-w-0">
-        <div className="text-[13px] font-semibold text-[color:var(--workspace-text-strong)]">{title}</div>
-        <div className="text-xs text-[color:var(--workspace-text-muted)]">{sub}</div>
-      </div>
-    </li>
-  )
-}
-
-function StepHeader({ eyebrow, title, desc }: { eyebrow: string; title: string; desc: string }) {
-  return (
-    <div className="mb-6">
-      <div className="text-xs font-semibold text-[color:var(--workspace-accent-text)]">{eyebrow}</div>
-      <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-[color:var(--workspace-text-strong)]">{title}</h2>
-      <p className="mt-2 text-[13px] leading-relaxed text-[color:var(--workspace-text-muted)]">{desc}</p>
+    <div className="welcome-heading">
+      <h1>{title}</h1>
+      <p>{desc}</p>
     </div>
   )
 }
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-start gap-1.5 rounded-lg bg-[color:var(--workspace-status-bad-bg)] px-3 py-2 text-xs text-[color:var(--workspace-status-bad-text)]">
-      <ShieldAlert className="mt-px h-3.5 w-3.5 shrink-0" /><span>{children}</span>
+    <div role="alert" className="flex items-start gap-2 break-words rounded-lg bg-[color:var(--workspace-status-bad-bg)] px-3 py-2 text-[13px] text-[color:var(--workspace-status-bad-text)]">
+      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /><span className="min-w-0">{children}</span>
     </div>
   )
 }
 
-function VaultStep({ c, vaultName, onCreated, onContinue, footer }: {
+function PasswordField({ id, c, label, placeholder, value, onChange, busy, invalid, feedback }: {
+  id: string
+  c: Copy
+  label: string
+  placeholder: string
+  value: string
+  onChange: (value: string) => void
+  busy: boolean
+  invalid?: boolean
+  feedback?: ReactNode
+}) {
+  const [reveal, setReveal] = useState(false)
+  return (
+    <div>
+      <div className="welcome-label">
+        <label id={`${id}-label`} htmlFor={id}>{label}</label>
+        <span id={`${id}-feedback`} role="status" className="inline-flex items-center gap-1.5 text-xs font-medium">{feedback}</span>
+      </div>
+      <div className="welcome-input">
+        <LockKeyhole size={17} />
+        <input id={id} data-testid={id} type={reveal ? 'text' : 'password'} value={value} placeholder={placeholder}
+          onChange={event => onChange(event.target.value)} autoComplete="new-password" disabled={busy}
+          aria-invalid={invalid} aria-describedby={`${id}-feedback`} />
+        <button type="button" disabled={busy} aria-label={reveal ? c.hidePassword : c.showPassword} aria-controls={id} aria-describedby={`${id}-label`}
+          onClick={() => setReveal(!reveal)}>
+          {reveal ? <EyeOff size={17} /> : <Eye size={17} />}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function VaultStep({ c, vaultName, onContinue, busy, setBusy }: {
   c: Copy
   vaultName: string
-  onCreated: (warning: string) => void
-  onContinue: () => void
-  footer: ReactNode
+  onContinue: (warning: string) => void
+  busy: boolean
+  setBusy: (value: boolean) => void
 }) {
   const vault = useVault()
   const submit = useVaultSetupSubmit()
@@ -153,26 +246,15 @@ function VaultStep({ c, vaultName, onCreated, onContinue, footer }: {
   const [name, setName] = useState<string | null>(null)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [reveal, setReveal] = useState(false)
   const [ack, setAck] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const header = <StepHeader eyebrow={fill(c.stepOf, { n: 1 })} title={c.createTitle} desc={c.createDesc} />
-
-  if (status?.initialized) {
+  if (status?.initialized && !busy) {
     return (
       <>
-        {header}
-        <div className="sb-card flex items-center gap-3 p-4">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--workspace-status-good-bg)] text-[color:var(--workspace-status-good-text)]"><Check className="h-4 w-4" /></span>
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-[color:var(--workspace-text-strong)]">{c.vaultReady}</div>
-            <div className="text-xs text-[color:var(--workspace-text-muted)]">{status.unlocked ? fill(c.vaultReadyDesc, { name: vaultName }) : c.vaultLocked}</div>
-          </div>
-        </div>
-        <button type="button" onClick={onContinue} className={`${primaryBtn} mt-5 w-full`}>{c.continue}<ArrowRight className="h-4 w-4" /></button>
-        {footer}
+        <CircleCheck size={40} className="mb-5 text-[color:var(--workspace-status-good)]" />
+        <StepHeader title={c.vaultReady} desc={status.unlocked ? fill(c.vaultReadyDesc, { name: vaultName }) : c.vaultLocked} />
+        <button type="button" onClick={() => onContinue('')} className="welcome-primary">{c.continue}<ArrowRight size={17} /></button>
       </>
     )
   }
@@ -200,7 +282,7 @@ function VaultStep({ c, vaultName, onCreated, onContinue, footer }: {
       }
       setPassword('')
       setConfirm('')
-      onCreated(warning)
+      onContinue(warning)
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e))
     } finally {
@@ -209,90 +291,80 @@ function VaultStep({ c, vaultName, onCreated, onContinue, footer }: {
   }
 
   return (
-    <form data-testid="welcome-vault-form" onSubmit={(e) => { e.preventDefault(); void handleCreate() }}>
-      {header}
-      <div className="space-y-4">
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-semibold text-[color:var(--workspace-text-strong)]">{c.vaultName}</span>
-          <div className={inputShell}>
-            <input className={inputBare} value={nameValue} onChange={(e) => setName(e.target.value)} disabled={busy} autoComplete="off" />
-          </div>
-        </label>
+    <form data-testid="welcome-vault-form" onSubmit={event => { event.preventDefault(); void handleCreate() }}>
+      <StepHeader title={c.createTitle} desc={c.createDesc} />
+      <div className="space-y-5">
         <div>
-          <label htmlFor="welcome-master-password" className="mb-1.5 block text-xs font-semibold text-[color:var(--workspace-text-strong)]">{c.masterPassword}</label>
-          <div className={inputShell}>
-            <Lock className="h-4 w-4 shrink-0 text-[color:var(--workspace-text-subtle)]" />
-            <input id="welcome-master-password" data-testid="welcome-master-password" className={inputBare} type={reveal ? 'text' : 'password'}
-              value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" autoFocus disabled={busy} />
-            <button type="button" onClick={() => setReveal((v) => !v)} aria-label={reveal ? c.hidePassword : c.showPassword}
-              className="text-[color:var(--workspace-text-subtle)] hover:text-[color:var(--workspace-text-strong)]">
-              {reveal ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
+          <label htmlFor="welcome-name" className="welcome-label">{c.vaultName}</label>
+          <div className="welcome-input">
+            <Vault size={17} />
+            <input id="welcome-name" value={nameValue} placeholder={vaultName} onChange={event => setName(event.target.value)} disabled={busy} autoComplete="off" />
           </div>
-          {strength.level > 0 && (
-            <div className="mt-2 flex items-center gap-2">
-              <div className="grid flex-1 grid-cols-4 gap-1.5">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="h-1 rounded-full" style={{ background: i <= strength.level ? STRENGTH_COLOR[strength.level] : 'var(--workspace-surface-700)' }} />
-                ))}
-              </div>
-              <span className="text-[11px] font-medium" style={{ color: STRENGTH_COLOR[strength.level] }}>{strength.label}</span>
-            </div>
-          )}
         </div>
-        <div>
-          <label htmlFor="welcome-confirm-password" className="mb-1.5 block text-xs font-semibold text-[color:var(--workspace-text-strong)]">{c.confirmPassword}</label>
-          <div className={inputShell}>
-            <Lock className="h-4 w-4 shrink-0 text-[color:var(--workspace-text-subtle)]" />
-            <input id="welcome-confirm-password" data-testid="welcome-confirm-password" className={inputBare} type={reveal ? 'text' : 'password'}
-              value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" disabled={busy} />
-          </div>
-          {confirm.length > 0 && (
-            <div className={`mt-1.5 flex items-center gap-1 text-xs ${matches ? 'text-[color:var(--workspace-status-good-text)]' : 'text-[color:var(--workspace-status-bad-text)]'}`}>
-              {matches && <Check className="h-3.5 w-3.5" />}{matches ? c.match : c.mismatch}
-            </div>
-          )}
-        </div>
-        <label className="flex cursor-pointer items-start gap-2.5 text-[13px] text-[color:var(--workspace-text)]">
-          <input data-testid="welcome-vault-ack" type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} disabled={busy}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-[color:var(--workspace-primary-500)]" />
-          <span>{c.ack}</span>
+        <PasswordField c={c} id="welcome-master-password" label={c.masterPassword} placeholder={c.tooShort}
+          value={password} onChange={setPassword} busy={busy}
+          feedback={strength.level > 0 && <>
+            <span aria-hidden="true" className="flex gap-1">
+              {[1, 2, 3, 4].map(i => (
+                <span key={i} className="h-1 w-4 rounded-full" style={{ background: i <= strength.level ? STRENGTH_COLOR[strength.level] : 'var(--workspace-meter-track)' }} />
+              ))}
+            </span>
+            {strength.label}
+          </>} />
+        <PasswordField c={c} id="welcome-confirm-password" label={c.confirmPassword} placeholder={c.confirmHint}
+          value={confirm} onChange={setConfirm} busy={busy} invalid={!!confirm && !matches}
+          feedback={confirm && (matches
+            ? <span className="inline-flex items-center gap-1 text-[color:var(--workspace-status-good-text)]"><Check size={14} />{c.match}</span>
+            : <span className="text-[color:var(--workspace-status-bad-text)]">{c.mismatch}</span>)} />
+        <label className="flex cursor-pointer items-start gap-2.5 text-[13px] leading-5">
+          <input data-testid="welcome-vault-ack" type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} disabled={busy}
+            className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[color:var(--workspace-primary-500)]" />
+          {c.ack}
         </label>
         {error && <ErrorLine>{error}</ErrorLine>}
-        <button data-testid="welcome-create-vault" type="submit" disabled={!canCreate} className={`${primaryBtn} w-full`}>
-          {busy ? <><Loader2 className="h-4 w-4 animate-spin" />{c.creating}</> : <>{c.createContinue}<ArrowRight className="h-4 w-4" /></>}
+        <button data-testid="welcome-create-vault" type="submit" disabled={!canCreate} className="welcome-primary">
+          {busy ? <><Loader2 size={17} className="animate-spin" />{c.creating}</> : <>{c.createContinue}<ArrowRight size={17} /></>}
         </button>
       </div>
-      {footer}
     </form>
   )
 }
 
-function HostStep({ c, notice, onBack, onDismiss, footer }: {
+function HostStep({ c, notice, choice, onChoice, onBack, onDismiss }: {
   c: Copy
   notice: string
+  choice: Choice | null
+  onChoice: (value: Choice) => void
   onBack: () => void
   onDismiss: () => void
-  footer: ReactNode
 }) {
   const app = useApp()
   const hosts = useHosts()
   const vault = useVault()
   const [entries, setEntries] = useState<SshConfigEntry[] | null>(null)
-  const [choice, setChoice] = useState<Choice | null>(null)
   const [importOpen, setImportOpen] = useState(false)
 
   useEffect(() => {
     let alive = true
     parseSshConfig()
-      .then((res) => { if (alive) setEntries(res.filter((e) => !isGitHostingHost(e))) })
+      .then(res => { if (alive) setEntries(res.filter(e => !isGitHostingHost(e))) })
       .catch(() => { if (alive) setEntries([]) })
     return () => { alive = false }
   }, [])
 
   const found = entries?.length ?? 0
-  const active: Choice = choice ?? (found > 0 || entries === null ? 'import' : 'manual')
   const canImport = found > 0
+  const preferred = choice ?? 'import'
+  const active = preferred === 'import' && entries?.length === 0 ? 'manual' : preferred
+  const importHint = !entries ? c.importScanning
+    : !canImport ? c.importNone
+    : found === 1 ? c.importOne
+    : fill(c.importFound, { count: found })
+  const action = {
+    import: !entries ? c.importScanning : found === 1 ? c.importSingle : fill(c.importN, { count: found }),
+    manual: c.addHost,
+    sync: c.openSync,
+  }
 
   function proceed() {
     if (active === 'import') { if (canImport) setImportOpen(true); return }
@@ -305,41 +377,39 @@ function HostStep({ c, notice, onBack, onDismiss, footer }: {
     onDismiss()
   }
 
-  const primaryLabel = active === 'import' ? fill(c.importN, { count: found }) : active === 'manual' ? c.addHost : c.openSync
-
   return (
     <>
-      <StepHeader eyebrow={fill(c.stepOf, { n: 2 })} title={c.hostsTitle} desc={c.hostsDesc} />
+      <StepHeader title={c.hostsTitle} desc={c.hostsDesc} />
       {notice && <div className="mb-4"><ErrorLine>{notice}</ErrorLine></div>}
       <div role="radiogroup" aria-label={c.hostsTitle} className="space-y-3">
-        <ChoiceCard selected={active === 'import'} disabled={entries !== null && !canImport} onSelect={() => setChoice('import')}
-          title={<>{c.importSsh}<span className="rounded px-1.5 py-px text-[11px] font-medium bg-[color:var(--workspace-status-good-bg)] text-[color:var(--workspace-status-good-text)]">{c.recommended}</span></>}
-          sub={entries === null ? c.importScanning : canImport ? fill(c.importFound, { count: found }) : c.importNone}>
+        <ChoiceCard value="import" selected={active === 'import'} disabled={!canImport} onSelect={onChoice}
+          icon={FileInput} title={c.importSsh} sub={importHint} badge={canImport ? c.recommended : undefined}>
           {active === 'import' && canImport && entries && (
-            <div className="mt-3 space-y-1.5 rounded-lg bg-[color:var(--workspace-surface-800)] px-3 py-2.5">
-              {entries.slice(0, PREVIEW_COUNT).map((e, i) => (
-                <div key={`${e.alias}-${i}`} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-3 text-[13px]">
-                  <span className="truncate font-medium text-[color:var(--workspace-text-strong)]">{e.alias}</span>
-                  <span className="truncate font-mono text-xs leading-5 text-[color:var(--workspace-text-muted)]">
-                    {e.user ? `${e.user}@` : ''}{e.hostName || e.alias}{e.port && e.port !== 22 ? `:${e.port}` : ''}{e.proxyJump ? ` · ${c.viaJump}` : ''}
+            <span className="welcome-preview">
+              {entries.slice(0, PREVIEW_COUNT).map((entry, i) => (
+                <span key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                    <span className="truncate" title={entry.alias}>{entry.alias}</span>
+                    {entry.proxyJump && <span title={c.viaJump}><Route size={13} aria-label={c.viaJump} /></span>}
                   </span>
-                </div>
+                  <span className="truncate font-mono text-[color:var(--workspace-text-muted)]">
+                    {entry.user ? `${entry.user}@` : ''}{entry.hostName || entry.alias}{entry.port && entry.port !== 22 ? `:${entry.port}` : ''}
+                  </span>
+                </span>
               ))}
-              {found > PREVIEW_COUNT && <div className="pt-0.5 text-center text-xs text-[color:var(--workspace-text-subtle)]">{fill(c.more, { count: found - PREVIEW_COUNT })}</div>}
-            </div>
+              {found > PREVIEW_COUNT && <span>{fill(c.more, { count: found - PREVIEW_COUNT })}</span>}
+            </span>
           )}
         </ChoiceCard>
-        <ChoiceCard selected={active === 'manual'} onSelect={() => setChoice('manual')} title={c.manual} sub={c.manualSub} icon={<Plus className="h-4 w-4" />} />
-        <ChoiceCard selected={active === 'sync'} onSelect={() => setChoice('sync')} title={c.sync} sub={c.syncSub} icon={<QrCode className="h-4 w-4" />} />
+        <ChoiceCard value="manual" selected={active === 'manual'} onSelect={onChoice} title={c.manual} sub={c.manualSub} icon={Plus} />
+        <ChoiceCard value="sync" selected={active === 'sync'} onSelect={onChoice} title={c.sync} sub={c.syncSub} icon={QrCode} />
       </div>
-      <div className="mt-5 flex items-center gap-2.5">
-        <button type="button" onClick={onBack} className="inline-flex h-10 items-center gap-1.5 px-2 text-sm text-[color:var(--workspace-text)] hover:text-[color:var(--workspace-text-strong)]">
-          <ArrowLeft className="h-4 w-4" />{c.back}
+      <div className="mt-6 flex items-center gap-3">
+        <button type="button" onClick={onBack} className="welcome-back"><ArrowLeft size={16} />{c.back}</button>
+        <button data-testid="welcome-host-action" type="button" onClick={proceed} disabled={active === 'import' && !canImport} className="welcome-primary">
+          {action[active]}<ArrowRight size={17} />
         </button>
-        <span className="flex-1" />
-        <button data-testid="welcome-host-action" type="button" onClick={proceed} disabled={active === 'import' && !canImport} className={primaryBtn}>{primaryLabel}</button>
       </div>
-      {footer}
       {importOpen && (
         <SshImportDialog
           vaultId={vault.activeVaultId}
@@ -356,30 +426,30 @@ function HostStep({ c, notice, onBack, onDismiss, footer }: {
   )
 }
 
-function ChoiceCard({ selected, disabled, onSelect, title, sub, icon, children }: {
+function ChoiceCard({ value, selected, disabled, onSelect, title, sub, icon: Icon, badge, children }: {
+  value: Choice
   selected: boolean
   disabled?: boolean
-  onSelect: () => void
-  title: ReactNode
+  onSelect: (value: Choice) => void
+  title: string
   sub: string
-  icon?: ReactNode
+  icon: LucideIcon
+  badge?: string
   children?: ReactNode
 }) {
   return (
-    <div role="radio" aria-checked={selected} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
-      onClick={() => { if (!disabled) onSelect() }}
-      onKeyDown={(e) => { if (!disabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect() } }}
-      className={`sb-card flex cursor-pointer items-start gap-3 p-4 outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--workspace-primary-500)] ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
-      style={selected ? { borderColor: 'var(--workspace-primary-500)', boxShadow: '0 0 0 3px var(--workspace-accent-subtle)' } : undefined}>
-      <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-[color:var(--workspace-primary-500)]' : 'border-[color:var(--workspace-border-strong)]'}`}>
-        {selected && <span className="h-2 w-2 rounded-full bg-[color:var(--workspace-primary-500)]" />}
+    <label className="welcome-choice">
+      <span className="welcome-choice-icon"><Icon size={18} /></span>
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-2 font-semibold text-[color:var(--workspace-text-strong)]">
+          {title}
+          {badge && <span className="rounded bg-[color:var(--workspace-accent-soft)] px-1.5 py-px text-[11px] font-medium text-[color:var(--workspace-accent-text)]">{badge}</span>}
+        </span>
+        <span id={`welcome-${value}-hint`} className="mt-1 block text-xs leading-relaxed text-[color:var(--workspace-text-muted)]">{sub}</span>
       </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[color:var(--workspace-text-strong)]">{title}</div>
-        <div className="mt-0.5 text-xs text-[color:var(--workspace-text-muted)]">{sub}</div>
-        {children}
-      </div>
-      {icon && <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color:var(--workspace-surface-800)] text-[color:var(--workspace-text-muted)]">{icon}</span>}
-    </div>
+      <input type="radio" name="welcome-host-source" aria-label={title} aria-describedby={`welcome-${value}-hint`} value={value} checked={selected} disabled={disabled}
+        onChange={() => onSelect(value)} className="h-4 w-4 cursor-pointer accent-[color:var(--workspace-primary-500)]" />
+      {children}
+    </label>
   )
 }

@@ -186,20 +186,25 @@ export function SessionTerminalView({
     return () => window.removeEventListener(TERMINAL_SEARCH_TOGGLE_EVENT, onToggle)
   }, [sessionId])
   useEffect(() => { announceTerminalSearchState(sessionId, showSearch) }, [sessionId, showSearch])
+  // A hidden, mounted assistant should surface on the first click, keeping its thread.
+  const toggleAssistant = useCallback(() => {
+    if (chromeOnly) {
+      if (workspaceMode !== 'terminal') onWorkspaceModeChange?.('terminal')
+      if (showAIRef.current) setAiFocusToken(token => token + 1)
+      else setShowAI(true)
+    } else {
+      setShowAI(open => !open)
+    }
+  }, [chromeOnly, onWorkspaceModeChange, setShowAI, workspaceMode])
+
   useEffect(() => {
-    const onToggle = (event: Event) => { if ((event as CustomEvent<{ sessionId: string }>).detail?.sessionId === sessionId) setShowAI((open) => !open) }
+    const onToggle = (event: Event) => {
+      if ((event as CustomEvent<{ sessionId: string }>).detail?.sessionId === sessionId) toggleAssistant()
+    }
     window.addEventListener(TERMINAL_AI_TOGGLE_EVENT, onToggle)
     return () => window.removeEventListener(TERMINAL_AI_TOGGLE_EVENT, onToggle)
-  }, [sessionId, setShowAI])
-  useEffect(() => { announceTerminalAiState(sessionId, showAI) }, [sessionId, showAI])
-  // The assistant works on the terminal, so opening it from the workbench switches to the terminal.
-  // Only the moment it opens counts: with it already open, the user can still move to any other mode.
-  const prevShowAIRef = useRef(showAI)
-  useEffect(() => {
-    const opened = showAI && !prevShowAIRef.current
-    prevShowAIRef.current = showAI
-    if (opened && chromeOnly && workspaceMode !== 'terminal') onWorkspaceModeChange?.('terminal')
-  }, [showAI, chromeOnly, workspaceMode, onWorkspaceModeChange])
+  }, [sessionId, toggleAssistant])
+  useEffect(() => { announceTerminalAiState(sessionId, showAI && !chromeOnly) }, [sessionId, showAI, chromeOnly])
   const chromeOnlyRef = useRef(chromeOnly)
   const [currentInputLine, setCurrentInputLine] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -327,9 +332,10 @@ export function SessionTerminalView({
         ? focusedSession === rootRef.current
         : shortcutActiveRef.current
       if (!targetsThisPane) return
-      if ((e.metaKey || e.ctrlKey) && e.key === 'i') {
+      if (e.isComposing || e.defaultPrevented) return
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
         e.preventDefault()
-        setShowAI((v) => !v)
+        if (!e.repeat) toggleAssistant()
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
@@ -343,7 +349,7 @@ export function SessionTerminalView({
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [scheduleInputUiSync, setShowAI])
+  }, [scheduleInputUiSync, toggleAssistant])
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -369,6 +375,12 @@ export function SessionTerminalView({
 
     const fit = new FitAddon()
     term.loadAddon(fit)
+    // xterm normally consumes Ctrl+I as Tab and Ctrl+Space as NUL.
+    term.attachCustomKeyEventHandler(event => {
+      if (event.isComposing || event.altKey) return true
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'i') return false
+      return !(event.ctrlKey && event.key === ' ')
+    })
     term.open(containerRef.current)
     // Activate GPU-accelerated WebGL terminal renderer when available, falling back gracefully on context loss or headless/test envs.
     let webglAddon: WebglAddon | null = null
@@ -817,7 +829,7 @@ export function SessionTerminalView({
               key={sessionId}
               sessionId={sessionId}
               contextLabel={hostName || hostAddress}
-              visible={showAI && visible}
+              visible={showAI && visible && !chromeOnly}
               focusToken={aiFocusToken}
               bridge={aiBridge}
               memoryKey={`${historyVaultId ?? 'none'}:${session?.username ?? ''}@${hostAddress}`}

@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n'
@@ -29,6 +30,13 @@ const props = () => ({
 afterEach(() => { cleanup(); localStorage.clear() })
 
 describe('settings categories', () => {
+  it('keeps a pending deep link through render retries, consuming it on mount', () => {
+    requestSettingsCategory('integrations', 'mcp')
+    render(<StrictMode><I18nProvider><SettingsPanel {...props()} /></I18nProvider></StrictMode>)
+    expect(screen.getByTestId('mcp-settings')).toBeVisible()
+    expect(consumeSettingsCategoryRequest()).toBeNull()
+  })
+
   it.each(['en', 'zh-CN'] as const)('starts with everyday settings and exposes optional services only in their category (%s)', async (locale) => {
     localStorage.setItem('shellbeam.locale', locale)
     const copy = settingsNavigationCopy[locale]
@@ -43,6 +51,14 @@ describe('settings categories', () => {
     expect(screen.getByRole('region', { name: copy.general })).toBeVisible()
     expect(screen.getByRole('heading', { name: text['settings.language'] })).toBeVisible()
     expect(screen.getByRole('heading', { name: text['settings.appearance'] })).toBeVisible()
+    expect(screen.getByTestId('theme-rose-pine')).toBeVisible()
+    const customize = screen.getByRole('button', { name: locale === 'zh-CN' ? '自定义外观' : 'Customize appearance' })
+    expect(customize).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(customize)
+    expect(screen.getByTestId('ui-style-glass')).toBeVisible()
+    expect(screen.getByTestId('accent-amber')).toBeVisible()
+    fireEvent.click(customize)
+    expect(screen.getByTestId('ui-style-glass')).not.toBeVisible()
     expect(screen.getByRole('heading', { name: text['settings.vault'] })).toBeVisible()
     expect(screen.queryByTestId('komari-settings')).not.toBeInTheDocument()
     expect(screen.queryByTestId('notification-settings')).not.toBeInTheDocument()

@@ -218,6 +218,11 @@
   }
 
   /* Breathing room around terminal text; FitAddon subtracts this padding when sizing. */
+  .terminal-surface .xterm .xterm-viewport {
+    /* Let the configured terminal theme show through the FitAddon padding. */
+    background-color: transparent;
+  }
+
   .terminal-surface .xterm {
     padding: 8px 6px 6px 14px;
   }

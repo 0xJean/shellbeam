@@ -1,3 +1,4 @@
+import { WorkspaceArtwork } from './workspace-artwork'
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, CircleX, RotateCw, Search, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SegmentedMeter } from '@/components/ui/segmented-meter'
@@ -229,11 +230,14 @@ export function WorkspaceProcessesApp({
   ] : []
 
   return (
-    <div data-testid="workspace-processes-app" className="min-w-0 space-y-4">
+    <div data-testid="workspace-processes-app" className="ws-processes min-w-0 space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight text-[var(--workspace-text-strong)]">{t('workspace.app.processes')}</h2>
-          <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{copy.procSubtitle}</p>
+        <div className="proc-head">
+          <WorkspaceArtwork kind="processes" />
+          <div>
+            <h2 className="text-[var(--workspace-text-strong)]">{t('workspace.app.processes')}</h2>
+            <p>{copy.procSubtitle}</p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 md:justify-end">
           {PROCESS_HANDOFFS.map((item) => (
@@ -304,7 +308,7 @@ export function WorkspaceProcessesApp({
           </div>
         ) : (
           <div className="sb-card min-w-0 overflow-hidden bg-[var(--workspace-surface-panel)]">
-            <div data-testid="workspace-processes-list" className="max-h-[26rem] overflow-auto">
+            <div data-testid="workspace-processes-list" className="process-area max-h-[26rem] overflow-auto">
               <table className="w-full min-w-[36rem] table-fixed text-sm">
                 <thead className="sticky top-0 z-10 bg-[var(--workspace-surface-panel)] text-left text-xs text-[var(--workspace-text-subtle)]">
                   <tr className="border-b border-[color:var(--workspace-border-soft)]">

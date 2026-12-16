@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Check,
@@ -185,7 +186,7 @@ function MobileDesktopClientCenter({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">
+            <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="companion" />
               {copy.myDesktop}
             </h1>
             {connected && (
@@ -589,7 +590,7 @@ function DesktopCompanionHostCenter({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">
+            <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="companion" />
               {copy.navLabel}
             </h1>
             <span

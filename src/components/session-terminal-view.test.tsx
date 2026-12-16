@@ -51,6 +51,7 @@ vi.mock('@xterm/xterm', () => {
     options: Record<string, unknown> = {}
 
     loadAddon() {}
+    attachCustomKeyEventHandler() {}
     open() {}
     write(_data: string, callback?: () => void) { callback?.() }
     focus() {}
@@ -299,6 +300,20 @@ describe('session terminal view', () => {
       render(<SessionTerminalView {...props} chunkEmitterRef={{ current: {} }} workspaceMode="browser" chromeOnly onWorkspaceModeChange={onMode} />)
       toggleAI()
       expect(onMode).toHaveBeenCalledWith('terminal')
+    })
+
+    it.each(['browser', 'workspace'] as const)('brings an already open assistant back from %s without closing its thread', (mode) => {
+      const onMode = vi.fn()
+      const chunkEmitterRef = { current: {} }
+      const view = render(<SessionTerminalView {...props} chunkEmitterRef={chunkEmitterRef} workspaceMode="terminal" onWorkspaceModeChange={onMode} />)
+      toggleAI()
+      view.rerender(<SessionTerminalView {...props} chunkEmitterRef={chunkEmitterRef} workspaceMode={mode} chromeOnly onWorkspaceModeChange={onMode} />)
+      expect(onMode).not.toHaveBeenCalled()
+      expect(screen.getByTestId('ai-command-bar')).toHaveAttribute('data-visible', 'false')
+      toggleAI()
+      expect(onMode).toHaveBeenCalledExactlyOnceWith('terminal')
+      view.rerender(<SessionTerminalView {...props} chunkEmitterRef={chunkEmitterRef} workspaceMode="terminal" onWorkspaceModeChange={onMode} />)
+      expect(screen.getByTestId('ai-command-bar')).toHaveAttribute('data-visible', 'true')
     })
 
     it('keeps receiving terminal output while another mode is showing', () => {

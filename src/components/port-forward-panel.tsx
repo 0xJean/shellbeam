@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { hasSshConnection } from '@/lib/hosts'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -373,7 +374,7 @@ export function PortForwardPanel({
       <div className="shrink-0 px-6 py-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-2xl font-semibold text-[var(--workspace-text-strong)]">{t('portForward.title')}</h2>
+            <h2 className="text-2xl font-semibold text-[var(--workspace-text-strong)]"><PageArtwork page="ports" />{t('portForward.title')}</h2>
             <p className="mt-1 text-sm text-[var(--workspace-text-muted)]">
               {fill(c.summary, { running: runningIds.size, total: rules.length })}
               {totals.any && (

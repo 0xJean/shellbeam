@@ -227,6 +227,13 @@ export function applyAppearance(prefs: AppearancePrefs, root: HTMLElement = docu
   root.dataset.lightAccent = resolveAccent(prefs, 'light')
   root.dataset.darkStyle = resolveUiStyle(prefs, 'dark')
   root.dataset.lightStyle = resolveUiStyle(prefs, 'light')
+  // The sidebar uses the dark companion of the active palette, including in light mode.
+  const pairedDark = THEMES.find(theme => theme.light === prefs.lightPalette)?.dark ?? prefs.darkPalette
+  for (const mode of ['light', 'dark'] as const) {
+    const { frame, accent } = PALETTES[mode === 'dark' ? prefs.darkPalette : pairedDark].preview
+    root.style.setProperty(`--sb-rail-${mode}-frame`, frame)
+    root.style.setProperty(`--sb-rail-${mode}-accent`, accent)
+  }
 }
 
 let current: AppearancePrefs | null = null

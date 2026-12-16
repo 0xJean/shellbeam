@@ -28,7 +28,7 @@ import { settingsV3Copy } from '@/lib/locales/settings-v3'
 import { fill } from '@/lib/locales/probe-install'
 import { cn } from '@/lib/utils'
 import { useThemePreference, type ThemePreference } from '@/hooks/use-theme'
-import { consumeSettingsCategoryRequest, consumeSettingsSubtabRequest, SETTINGS_CATEGORY_REQUEST_EVENT, type SettingsCategory } from '@/lib/settings-request'
+import { pendingSettingsCategory, consumeSettingsCategoryRequest, pendingSettingsSubtab, consumeSettingsSubtabRequest, SETTINGS_CATEGORY_REQUEST_EVENT, type SettingsCategory } from '@/lib/settings-request'
 import { Activity, AlertTriangle, BookOpen, Fingerprint, Monitor, Moon, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, TerminalSquare, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
@@ -89,10 +89,11 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const { t, locale, preference, setLocale } = useT()
   const copy = settingsNavigationCopy[locale]
-  const [ownCategory, setCategory] = useState<SettingsCategory>(() => (controlledCategory ? null : consumeSettingsCategoryRequest()) ?? 'general')
+  const [ownCategory, setCategory] = useState<SettingsCategory>(() => (controlledCategory ? null : pendingSettingsCategory()) ?? 'general')
   const category = controlledCategory ?? ownCategory
   useEffect(() => {
     if (controlledCategory) return
+    consumeSettingsCategoryRequest()
     const onRequest = () => { const next = consumeSettingsCategoryRequest(); if (next) setCategory(next) }
     window.addEventListener(SETTINGS_CATEGORY_REQUEST_EVENT, onRequest)
     return () => window.removeEventListener(SETTINGS_CATEGORY_REQUEST_EVENT, onRequest)
@@ -100,17 +101,17 @@ export function SettingsPanel({
   const v3 = settingsV3Copy[locale]
   const stepLabels = (label: string) => ({ label, decreaseLabel: fill(v3.decrease, { label }), increaseLabel: fill(v3.increase, { label }) })
   return (
-    <div className={cn('flex w-full min-w-0 flex-col', hideNavigation ? 'px-4 pb-8 pt-2' : 'gap-5 p-4 md:p-6')}>
-      {!hideNavigation && <header className="min-w-0">
+    <div className={cn('flex w-full min-w-0 flex-col', hideNavigation ? 'px-4 pb-8 pt-2' : 'console-body p-4 md:p-6')}>
+      {!hideNavigation && <header className="console-heading min-w-0">
         <h1 className="flex items-center gap-2 text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">
           <Settings className="h-5 w-5 md:hidden" />
           {t('settings.title')}
         </h1>
-        <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{t('settings.desc')}</p>
+        <p className="sr-only">{t('settings.desc')}</p>
       </header>}
-      <div className="flex w-full min-w-0 flex-col gap-4 xl:flex-row xl:items-start xl:gap-8">
-      {!hideNavigation && <div className="shrink-0 xl:sticky xl:top-6 xl:w-52">
-        <nav className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] xl:flex-col xl:gap-1 xl:overflow-visible xl:pb-0" aria-label={copy.navigation}>
+      <div className="flex w-full min-w-0 flex-col gap-4 lg:flex-row lg:items-start">
+      {!hideNavigation && <div className="shrink-0 lg:sticky lg:top-6 lg:w-52">
+        <nav className="settings-menu flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] lg:flex-col lg:gap-1 lg:overflow-visible lg:pb-0" aria-label={copy.navigation}>
           {SETTINGS_CATEGORIES.map(([item, Icon]) => (
             <button key={item} type="button" data-testid={`settings-category-${item}`}
               aria-pressed={category === item} aria-controls="settings-category-content"
@@ -121,6 +122,21 @@ export function SettingsPanel({
       </div>}
       <div id="settings-category-content" className="min-w-0 flex-1 space-y-4" role="region" aria-label={copy[category]}>
         {category === 'general' && <>
+        <section className="settings-appearance sb-card p-5">
+          <h3 className="mb-2 font-semibold">{t('settings.appearance')}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-48">
+              <span className="text-sm text-muted-foreground">{t('settings.theme')}</span>
+              <p className="text-xs text-muted-foreground">{t('settings.themeToggle')}</p>
+            </div>
+            <ThemePreferenceControl />
+          </div>
+          <div className="mt-4">
+            <p className="sr-only">{t('settings.palettesDesc')}</p>
+            <AppearancePicker collapsible family={theme === 'dark' ? 'dark' : 'light'} />
+          </div>
+        </section>
+
         <section className="sb-card p-4">
           <h3 className="mb-2 font-semibold">{t('settings.language')}</h3>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -138,22 +154,6 @@ export function SettingsPanel({
                 </button>
               ))}
             </div>
-          </div>
-        </section>
-
-        <section className="sb-card p-4">
-          <h3 className="mb-2 font-semibold">{t('settings.appearance')}</h3>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1 basis-48">
-              <span className="text-sm text-muted-foreground">{t('settings.theme')}</span>
-              <p className="text-xs text-muted-foreground">{t('settings.themeToggle')}</p>
-            </div>
-            <ThemePreferenceControl />
-          </div>
-          <div className="mt-4 border-t pt-4">
-            <span className="text-sm text-muted-foreground">{t('settings.palettes')}</span>
-            <p className="mb-3 text-xs text-muted-foreground">{t('settings.palettesDesc')}</p>
-            <AppearancePicker family={theme === 'dark' ? 'dark' : 'light'} />
           </div>
         </section>
 
@@ -270,11 +270,12 @@ export function SettingsPanel({
 function AIIntegrationsSection() {
   const { locale } = useT()
   const copy = settingsNavigationCopy[locale]
-  const [initialSubtab] = useState<string | null>(() => consumeSettingsSubtabRequest())
+  const [initialSubtab] = useState<string | null>(pendingSettingsSubtab)
   const [tab, setTab] = useState<'assistant' | 'mcp'>(() => (initialSubtab?.startsWith('mcp') ? 'mcp' : 'assistant'))
   const [mcpInitialTab, setMcpInitialTab] = useState<'agents' | 'manual' | undefined>(() => (initialSubtab === 'mcp:manual' ? 'manual' : undefined))
 
   useEffect(() => {
+    consumeSettingsSubtabRequest()
     const onRequest = () => {
       const subtab = consumeSettingsSubtabRequest()
       if (subtab === 'mcp:manual') {

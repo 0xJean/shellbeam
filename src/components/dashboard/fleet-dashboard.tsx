@@ -1,3 +1,4 @@
+import { WelcomeIllustration } from '@/components/welcome-illustration'
 import { useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
@@ -9,7 +10,7 @@ import {
   PlugZap,
   Radar,
   RefreshCw,
-  Server,
+  MemoryStick,
   Settings2,
   Siren,
   Wrench,
@@ -135,6 +136,7 @@ export function FleetDashboard({
   const perHost = useMemo(() => fleet.hosts.map((item) => ({
     item,
     cpu: bucketize(seriesOf(item.history, 'cpuPercent'), fleet.from, fleet.to, buckets),
+    memory: bucketize(seriesOf(item.history, 'memoryPercent'), fleet.from, fleet.to, buckets),
     rx: bucketize(seriesOf(item.history, 'networkRxBytesPerSec'), fleet.from, fleet.to, buckets),
     tx: bucketize(seriesOf(item.history, 'networkTxBytesPerSec'), fleet.from, fleet.to, buckets),
   })), [fleet.hosts, fleet.from, fleet.to, buckets])
@@ -150,6 +152,8 @@ export function FleetDashboard({
   const cpuNow = fleet.hosts.map((item) => ({ item, value: latestMetric(item, 'cpuPercent') })).filter((row): row is { item: FleetHost; value: number } => row.value != null)
   const cpuPeak = cpuNow.reduce<{ item: FleetHost; value: number } | null>((best, row) => !best || row.value > best.value ? row : best, null)
   const clusterCpu = averageBuckets(perHost.map((row) => row.cpu))
+  const clusterMemory = averageBuckets(perHost.map(row => row.memory))
+  const memoryNow = mean(fleet.hosts.map(item => latestMetric(item, 'memoryPercent') ?? null))
   const rxSum = sumBuckets(perHost.map((row) => row.rx))
   const txSum = sumBuckets(perHost.map((row) => row.tx))
   const rxNow = fleet.hosts.reduce((sum, item) => sum + (latestMetric(item, 'networkRxBytesPerSec') ?? 0), 0)
@@ -167,16 +171,57 @@ export function FleetDashboard({
   const primaryServer = fleet.servers[0] ?? null
 
   return (
-    <div data-testid="fleet-dashboard" className="flex min-w-0 flex-col gap-4 text-[var(--workspace-text)]">
-      <header className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{c.title}</h1>
-          <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">
-            {fill(c.summary, { total: fleet.hosts.length, online: reachable })}
-            {fleet.refreshedAt && <> · {fill(c.refreshed, { time: new Date(fleet.refreshedAt).toLocaleTimeString(locale) })}</>} · {c.sources}
+    <div data-testid="fleet-dashboard" data-section={tab} className="fleet-page flex min-w-0 flex-col gap-4 text-[var(--workspace-text)]">
+      <header className="console-heading">
+        <div className="console-title">
+          <h1 className="text-[var(--workspace-text-strong)]">{c.title}</h1>
+          <p className="text-xs text-[var(--workspace-text-muted)]" title={c.sources}>
+            {fleet.refreshedAt ? fill(c.refreshed, { time: new Date(fleet.refreshedAt).toLocaleTimeString(locale) }) : c.sources}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
+            {tab !== 'probes' && (
+              <SegmentedTabs
+                size="md"
+                label={c.range}
+                value={String(range) as `${Range}`}
+                onChange={(value) => setRange(Number(value) as Range)}
+                options={([1, 24, 168] as Range[]).map((value) => ({ value: String(value) as `${Range}`, label: c.rangeLabel[value] }))}
+              />
+            )}
+            <button
+              type="button"
+              aria-label={c.refresh}
+              title={c.refresh}
+              onClick={fleet.refresh}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--workspace-text-muted)] hover:bg-[var(--workspace-surface-700)] hover:text-[var(--workspace-text-strong)]"
+            >
+              <RefreshCw className={cn('h-4 w-4', fleet.loading && 'animate-spin')} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div data-testid="fleet-kpis" className="fleet-kpis grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="fleet-count sb-card" title={fill(c.kpiOnlineSub, { offline: counts.offline, stale })}>
+          <WelcomeIllustration hosts />
+          <span>{locale === 'zh-CN' ? '全部主机' : 'All hosts'}</span>
+          <strong>{fleet.hosts.length}<small>{c.unit}</small></strong>
+          <span className="text-[11px]">{c.kpiOnline} {reachable}</span>
+        </div>
+        <Kpi icon={<Cpu />} label={c.kpiCpu} value={mean(cpuNow.map((row) => row.value)) == null ? '—' : <>{Math.round(mean(cpuNow.map((row) => row.value))!)}<small className="text-base font-medium">%</small></>}
+          sub={cpuPeak ? fill(c.kpiCpuSub, { value: Math.round(cpuPeak.value), host: cpuPeak.item.host.name }) : c.noSamples}
+          visual={<Sparkline values={clusterCpu} width={80} height={34} />} />
+        <Kpi icon={<MemoryStick />} label={locale === 'zh-CN' ? '平均内存' : 'Avg. memory'}
+          value={memoryNow == null ? '—' : <>{Math.round(memoryNow)}<small className="text-base font-medium">%</small></>}
+          sub={memoryNow == null ? c.noSamples : c.rangeLabel[range]}
+          visual={<Sparkline values={clusterMemory} color="var(--workspace-status-good)" width={80} height={34} />} />
+        <Kpi icon={<Siren />} label={c.kpiAlerts} onClick={onOpenAlerts} value={<span className={openAlerts.length ? 'text-[color:var(--workspace-status-warn-text)]' : undefined}>{openAlerts.length}</span>}
+          sub={<>{c.kpiAlertsSub} <b className={alertDelta > 0 ? 'text-[color:var(--workspace-status-bad-text)]' : 'text-[color:var(--workspace-status-good-text)]'}>{alertDelta > 0 ? `+${alertDelta}` : alertDelta}</b></>}
+          visual={<Sparkline kind="bars" color={STATUS_COLORS.warn} values={alertDays.map(dayTotal)} width={84} height={34} />} />
+      </div>
+      <div className="fleet-tabs">
           <SegmentedTabs
             size="md"
             label={c.title}
@@ -189,27 +234,7 @@ export function FleetDashboard({
               { value: 'assets', label: c.tabAssets },
             ]}
           />
-          {tab !== 'probes' && (
-            <SegmentedTabs
-              size="md"
-              label={c.range}
-              value={String(range) as `${Range}`}
-              onChange={(value) => setRange(Number(value) as Range)}
-              options={([1, 24, 168] as Range[]).map((value) => ({ value: String(value) as `${Range}`, label: c.rangeLabel[value] }))}
-            />
-          )}
-          <button
-            type="button"
-            aria-label={c.refresh}
-            title={c.refresh}
-            onClick={fleet.refresh}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--workspace-text-muted)] hover:bg-[var(--workspace-surface-700)] hover:text-[var(--workspace-text-strong)]"
-          >
-            <RefreshCw className={cn('h-4 w-4', fleet.loading && 'animate-spin')} />
-          </button>
-        </div>
-      </header>
-
+      </div>
       {/* Unified Server & Probe Control Center Bar */}
       {unlocked && vaultId && (
         <section
@@ -309,20 +334,12 @@ export function FleetDashboard({
         </section>
       )}
 
-      <div data-testid="fleet-kpis" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi icon={<Server />} label={c.kpiOnline} value={<>{reachable}<small className="text-base font-medium text-[var(--workspace-text-muted)]"> / {fleet.hosts.length}</small></>}
-          sub={fill(c.kpiOnlineSub, { offline: counts.offline, stale })}
-          visual={<DonutChart size={56} thickness={7} segments={[{ label: c.online, value: counts.online, color: STATUS_COLORS.good }, { label: c.attention, value: counts.attention, color: STATUS_COLORS.warn }, { label: c.offline, value: counts.offline, color: STATUS_COLORS.bad }, { label: c.checking, value: counts.checking, color: STATUS_COLORS.idle }]} />} />
-        <Kpi icon={<Siren />} label={c.kpiAlerts} onClick={onOpenAlerts} value={<span className={openAlerts.length ? 'text-[color:var(--workspace-status-warn-text)]' : undefined}>{openAlerts.length}</span>}
-          sub={<>{c.kpiAlertsSub} <b className={alertDelta > 0 ? 'text-[color:var(--workspace-status-bad-text)]' : 'text-[color:var(--workspace-status-good-text)]'}>{alertDelta > 0 ? `+${alertDelta}` : alertDelta}</b></>}
-          visual={<Sparkline kind="bars" color={STATUS_COLORS.warn} values={alertDays.map(dayTotal)} width={84} height={34} />} />
-        <Kpi icon={<Cpu />} label={c.kpiCpu} value={mean(cpuNow.map((row) => row.value)) == null ? '—' : <>{Math.round(mean(cpuNow.map((row) => row.value))!)}<small className="text-base font-medium">%</small></>}
-          sub={cpuPeak ? fill(c.kpiCpuSub, { value: Math.round(cpuPeak.value), host: cpuPeak.item.host.name }) : c.noSamples}
-          visual={<Sparkline values={clusterCpu} width={96} height={34} />} />
+      {tab === 'ops' && (
         <Kpi icon={<ArrowDownUp />} label={c.kpiNet} value={hasNet ? formatBytesRate(rxNow + txNow) : '—'}
           sub={hasNet ? `↓ ${formatBytesRate(rxNow)} · ↑ ${formatBytesRate(txNow)}` : c.noSamples}
           visual={<Sparkline values={sumBuckets([rxSum, txSum])} color={CHART_COLORS[4]} width={96} height={34} />} />
-      </div>
+      )}
+
 
       {tab === 'resources' && <ResourcesTab perHost={perHost} times={times} formatTime={formatTime} range={range} counts={counts} fleet={fleet.hosts} onOpenHost={onOpenHost} />}
       {tab === 'probes' && (
@@ -614,8 +631,9 @@ function ProbesTab({
 function Kpi({ icon, label, value, sub, visual, onClick }: { icon: ReactNode; label: string; value: ReactNode; sub: ReactNode; visual?: ReactNode; onClick?: () => void }) {
   const Tag = onClick ? 'button' : 'div'
   return <Tag type={onClick ? 'button' : undefined} onClick={onClick} className={cn('sb-card flex min-w-0 items-center gap-3 p-4 text-left', onClick && 'hover:border-[color:var(--workspace-border-strong)]')}>
+    <span className="fleet-kpi-icon" aria-hidden="true">{icon}</span>
     <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-1.5 text-xs text-[var(--workspace-text-muted)] [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}{label}</div>
+      <div className="truncate text-xs text-[var(--workspace-text-muted)]">{label}</div>
       <div className="mt-2 text-[28px] font-bold leading-none tracking-tight text-[var(--workspace-text-strong)]">{value}</div>
       <div className="mt-1.5 truncate text-[11px] text-[var(--workspace-text-muted)]">{sub}</div>
     </div>
@@ -623,7 +641,7 @@ function Kpi({ icon, label, value, sub, visual, onClick }: { icon: ReactNode; la
   </Tag>
 }
 
-interface PerHostRow { item: FleetHost; cpu: Array<number | null>; rx: Array<number | null>; tx: Array<number | null> }
+interface PerHostRow { item: FleetHost; cpu: Array<number | null>; memory: Array<number | null>; rx: Array<number | null>; tx: Array<number | null> }
 
 function ResourcesTab({ perHost, times, formatTime, range, counts, fleet, onOpenHost }: {
   perHost: PerHostRow[]; times: number[]; formatTime: (time: number) => string; range: Range; counts: Record<'online' | 'attention' | 'offline' | 'checking', number>; fleet: FleetHost[]; onOpenHost?: (hostId: string) => void
@@ -631,6 +649,13 @@ function ResourcesTab({ perHost, times, formatTime, range, counts, fleet, onOpen
   const { locale } = useT()
   const c = fleetDashboardCopy[locale]
   const [heatMetric, setHeatMetric] = useState<'cpuPercent' | 'memoryPercent' | 'diskPercent'>('cpuPercent')
+  const [showDisk, setShowDisk] = useState(false)
+  const [ranked, setRanked] = useState(false)
+  const zh = locale === 'zh-CN'
+  const trends = [
+    { key: 'cpu', label: 'CPU', color: 'var(--workspace-primary-500)', values: averageBuckets(perHost.map(row => row.cpu)), area: true },
+    { key: 'memory', label: c.metricMemory, color: 'var(--workspace-status-good)', values: averageBuckets(perHost.map(row => row.memory)) },
+  ]
   const top = [...perHost].map((row) => ({ row, avg: mean(row.cpu) })).filter((entry) => entry.avg != null).sort((a, b) => b.avg! - a.avg!).slice(0, 5)
   const from = times.length ? times[0] - (times[1] - times[0] || 0) / 2 : 0
   const to = times.length ? times[times.length - 1] + (times[1] - times[0] || 0) / 2 : 0
@@ -646,28 +671,59 @@ function ResourcesTab({ perHost, times, formatTime, range, counts, fleet, onOpen
   const bucketLabel = bucketWidth >= DAY_MS / 4 ? `${Math.round(bucketWidth / 3_600_000)} h` : bucketWidth >= 3_600_000 ? '1 h' : `${Math.round(bucketWidth / 60_000)} min`
   const metricLabel = { cpuPercent: 'CPU', memoryPercent: c.metricMemory, diskPercent: c.metricDisk }
 
-  return <div className="grid gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
-    <ChartCard testId="fleet-cluster-cpu" title={fill(c.clusterCpu, { range: c.rangeLabel[range] })} subtitle={fill(c.clusterCpuSub, { count: top.length || 5 })}>
-      <TimeSeriesChart times={times} max={100} threshold={85} formatTime={formatTime} formatValue={(v) => `${Math.round(v)}%`} emptyLabel={c.noData}
-        series={top.map(({ row }, index) => ({ key: row.item.host.id, label: row.item.host.name, color: CHART_COLORS[index], values: row.cpu, area: index === 0 }))} />
-      {top.length > 0 && <ChartLegend className="mt-2" items={top.map(({ row }, index) => ({ label: row.item.host.name, color: CHART_COLORS[index] }))} />}
+  const series = ranked ? top.map(({ row }, index) => ({ key: row.item.host.id, label: row.item.host.name, color: CHART_COLORS[index], values: row.cpu, area: index === 0 })) : trends
+  const attention = fleet.filter(item => bucketOf(item) === 'attention' || bucketOf(item) === 'offline')
+  const attentionTitle = zh ? '需要关注' : 'Needs attention'
+  const trendTitle = zh ? '资源使用趋势' : 'Resource trends'
+  return <div className="fleet-resources grid gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
+    <ChartCard testId="fleet-cluster-cpu" title={ranked ? fill(c.clusterCpu, { range: c.rangeLabel[range] }) : trendTitle}
+      subtitle={ranked ? fill(c.clusterCpuSub, { count: top.length || 5 }) : undefined}
+      actions={<SegmentedTabs label={trendTitle} value={ranked ? 'top' : 'average'} onChange={value => setRanked(value === 'top')}
+        options={[{ value: 'average', label: zh ? '平均' : 'Average' }, { value: 'top', label: 'CPU Top 5' }]} />}>
+      <ChartLegend className="mb-1" items={series.map(({ label, color }) => ({ label, color }))} />
+      <TimeSeriesChart height={188} times={times} max={100} threshold={ranked ? 85 : undefined} formatTime={formatTime} formatValue={(v) => `${Math.round(v)}%`} emptyLabel={c.noData} series={series} />
     </ChartCard>
     <ChartCard testId="fleet-status" title={c.status} subtitle={fill(c.statusSub, { count: fleet.length })}>
-      <div className="flex items-center gap-6 py-2">
+      <div className="flex flex-wrap items-center justify-around gap-5 py-1">
         <DonutChart size={150} segments={[{ label: c.online, value: counts.online, color: STATUS_COLORS.good }, { label: c.attention, value: counts.attention, color: STATUS_COLORS.warn }, { label: c.offline, value: counts.offline, color: STATUS_COLORS.bad }, { label: c.checking, value: counts.checking, color: STATUS_COLORS.idle }]}
           center={`${counts.online + counts.attention}/${fleet.length}`} sub={c.online} />
         <DonutLegend segments={[{ label: c.online, value: counts.online, color: STATUS_COLORS.good }, { label: c.attention, value: counts.attention, color: STATUS_COLORS.warn }, { label: c.offline, value: counts.offline, color: STATUS_COLORS.bad }, { label: c.checking, value: counts.checking, color: STATUS_COLORS.idle }]} />
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Tile label={c.viaServer} value={serverCount} unit={c.unit} />
-        <Tile label={c.viaSsh} value={fleet.length - serverCount} unit={c.unit} />
+      <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-[var(--workspace-text-muted)]">
+        <span>{c.viaServer} · {serverCount}{c.unit}</span>
+        <span>{c.viaSsh} · {fleet.length - serverCount}{c.unit}</span>
       </div>
     </ChartCard>
     <ChartCard testId="fleet-heatmap" title={fill(c.heatmap, { metric: metricLabel[heatMetric] })} subtitle={fill(c.heatmapSub, { bucket: bucketLabel })}
       actions={<SegmentedTabs label={c.heatmap} value={heatMetric} onChange={setHeatMetric} options={(['cpuPercent', 'memoryPercent', 'diskPercent'] as const).map((value) => ({ value, label: metricLabel[value] }))} />}>
       {heatRows.length ? <Heatmap rows={heatRows} columnLabels={columnTimes.map((time) => range === 168 ? new Date(time).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) : range === 1 ? new Date(time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : String(new Date(time).getHours()).padStart(2, '0'))} /> : <Empty>{c.noData}</Empty>}
     </ChartCard>
-    <ChartCard testId="fleet-disk-top" title={c.diskTop} subtitle={c.diskTopSub}>
+    {attention.length > 0 && !showDisk ? (
+      <ChartCard testId="fleet-attention" title={attentionTitle} actions={
+        <button type="button" className="fleet-switch" onClick={() => setShowDisk(true)}>{c.diskTop} ›</button>
+      }>
+        <div className="fleet-attention-list">
+          {attention.map(item => {
+            const offline = bucketOf(item) === 'offline'
+            const label = offline ? c.offline : item.openAlerts ? `${c.kpiAlerts} · ${item.openAlerts}` : zh ? '数据陈旧' : 'Stale'
+            const Icon = offline ? CircleAlert : Siren
+            return (
+              <button type="button" key={item.host.id} disabled={!onOpenHost} onClick={() => onOpenHost?.(item.host.id)} title={c.openCharts}>
+                <span className="fleet-kpi-icon" style={{ color: offline ? STATUS_COLORS.bad : STATUS_COLORS.warn }}><Icon /></span>
+                <span className="min-w-0 flex-1">
+                  <strong className="block truncate text-[var(--workspace-text-strong)]">{item.host.name}</strong>
+                  <span className="block text-xs text-[var(--workspace-text-muted)]">{label}</span>
+                </span>
+                {onOpenHost && <span aria-hidden="true">›</span>}
+              </button>
+            )
+          })}
+        </div>
+      </ChartCard>
+    ) : (
+    <ChartCard testId="fleet-disk-top" title={c.diskTop} subtitle={c.diskTopSub} actions={attention.length > 0 &&
+      <button type="button" className="fleet-switch" onClick={() => setShowDisk(false)}>{attentionTitle} ›</button>
+    }>
       {diskTop.length ? <BarList rows={diskTop.map((row) => ({
         key: row.item.host.id,
         label: onOpenHost ? <button type="button" title={c.openCharts} className="truncate hover:underline" onClick={() => onOpenHost(row.item.host.id)}>{row.item.host.name}</button> : row.item.host.name,
@@ -676,6 +732,7 @@ function ResourcesTab({ perHost, times, formatTime, range, counts, fleet, onOpen
         hint: row.total ? `${formatBytes(row.used)} / ${formatBytes(row.total)}` : undefined,
       }))} /> : <Empty>{c.noSamples}</Empty>}
     </ChartCard>
+    )}
   </div>
 }
 
@@ -706,7 +763,7 @@ function OpsTab({ fleetMetrics, times, formatTime, rx, tx }: { fleetMetrics: Ret
       <ChartLegend className="mt-2" items={[{ label: c.info, color: '#38bdf8', value: sum('info') }, { label: c.warning, color: STATUS_COLORS.warn, value: sum('warning') }, { label: c.critical, color: STATUS_COLORS.bad, value: sum('critical') }]} />
     </ChartCard>
     <ChartCard testId="fleet-alert-sources" title={c.alertSources} subtitle={c.alertSourcesSub}>
-      <div className="flex items-center gap-6 py-2">
+      <div className="flex flex-wrap items-center justify-around gap-5 py-1">
         <DonutChart size={150} center={week.length} sub={c.thisWeek} segments={[{ label: c.monitoring, value: monitoringCount, color: CHART_COLORS[0] }, { label: c.localRules, value: week.length - monitoringCount, color: STATUS_COLORS.good }]} />
         <div className="min-w-0 flex-1 space-y-2.5">
           <DonutLegend segments={[{ label: c.monitoring, value: monitoringCount, color: CHART_COLORS[0] }, { label: c.localRules, value: week.length - monitoringCount, color: STATUS_COLORS.good }]} />

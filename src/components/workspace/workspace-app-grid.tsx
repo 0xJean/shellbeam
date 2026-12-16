@@ -197,20 +197,20 @@ const LIST_ICONS: Partial<Record<WorkspaceAppId, typeof LayoutGrid>> = {
   sitesSsl: LockKeyhole, toolManager: Wrench, assetInventory: Network,
 }
 
-/** v3 list-layout groups: sessions, observation, then management tools. */
+/** Workspace groups: sessions, observation, then management tools. */
 const LIST_GROUPS: Array<{ labelKey: string; apps: WorkspaceAppId[] }> = [
   { labelKey: 'workspace.nav.sessions', apps: ['terminal', 'browser'] },
-  { labelKey: 'workspace.nav.observe', apps: ['charts', 'overview', 'processes', 'services', 'network', 'logs'] },
+  { labelKey: 'workspace.nav.observe', apps: ['overview', 'charts', 'processes', 'services', 'network', 'logs'] },
   { labelKey: 'workspace.nav.manage', apps: ['fileSystem', 'fileTransfer', 'docker', 'scheduledTasks', 'sitesSsl', 'toolManager', 'assetInventory'] },
 ]
 
 /** Vertical app navigation for the workspace's list layout. */
 export function WorkspaceAppList({ activeApp, onSelectApp }: { activeApp: WorkspaceAppId; onSelectApp: (app: WorkspaceAppId) => void }) {
   return (
-    <nav data-testid="workspace-app-list" aria-label={t('workspace.layout.apps')} className="flex flex-col">
+    <nav data-testid="workspace-app-list" aria-label={t('workspace.layout.apps')} className="workspace-catalog-apps">
       {LIST_GROUPS.map((group) => (
-        <div key={group.labelKey} className="flex flex-col gap-px">
-          <div className="px-2.5 pb-1.5 pt-4 text-[11.5px] font-medium text-[var(--workspace-text-subtle)]">{t(group.labelKey)}</div>
+        <div key={group.labelKey} role="group" aria-label={t(group.labelKey)} className="workspace-app-group">
+          <div className="workspace-group-label">{t(group.labelKey)}</div>
           {group.apps.map((id) => {
             const app = APPS.find((entry) => entry.id === id)
             if (!app) return null
@@ -227,37 +227,6 @@ export function WorkspaceAppList({ activeApp, onSelectApp }: { activeApp: Worksp
           })}
         </div>
       ))}
-    </nav>
-  )
-}
-
-/** v3 desktop order: the overview first, then sessions, files and system tools. */
-const DESKTOP_APPS: WorkspaceAppId[] = ['overview', 'terminal', 'charts', 'assetInventory', 'fileTransfer', 'fileSystem', 'processes', 'services', 'network', 'toolManager', 'logs', 'browser', 'docker', 'sitesSsl', 'scheduledTasks']
-
-/** Line icon for an app, shared by the desktop rail, window title bars and the taskbar. */
-export function WorkspaceAppLineIcon({ app, className }: { app: WorkspaceAppId; className?: string }) {
-  const Icon = LIST_ICONS[app] ?? LayoutGrid
-  return <Icon className={className} aria-hidden="true" />
-}
-
-/** v3 desktop icon rail: two columns of quiet tiles, with a dot under apps that have a window open. */
-export function WorkspaceDesktopRail({ openApps, onSelectApp }: { openApps: ReadonlySet<WorkspaceAppId>; onSelectApp: (app: WorkspaceAppId) => void }) {
-  return (
-    <nav data-testid="workspace-desktop-rail" aria-label={t('workspace.layout.apps')} className="grid w-[168px] grid-cols-2 content-start gap-x-1.5 gap-y-2.5">
-      {DESKTOP_APPS.map((app) => {
-        const label = t(APPS.find((entry) => entry.id === app)?.labelKey ?? 'workspace.app.overview')
-        const open = openApps.has(app)
-        return (
-          <button key={app} type="button" onClick={() => onSelectApp(app)} aria-label={label} data-open={open || undefined}
-            className="group relative flex min-w-0 flex-col items-center gap-2 text-center text-[11.5px] leading-4 text-[var(--workspace-text)]">
-            <span className="flex h-[46px] w-[46px] items-center justify-center rounded-xl bg-[var(--workspace-surface-900)] text-[var(--workspace-text-strong)] shadow-[var(--workspace-shadow-card)] ring-1 ring-[color:var(--workspace-border-soft)] transition-colors group-hover:ring-[color:var(--workspace-border-strong)]">
-              <WorkspaceAppLineIcon app={app} className="h-[21px] w-[21px]" />
-            </span>
-            {open && <i aria-hidden="true" className="absolute top-[49px] h-1 w-1 rounded-full bg-[var(--workspace-primary-400)]" />}
-            <span className="w-full truncate px-0.5">{label}</span>
-          </button>
-        )
-      })}
     </nav>
   )
 }

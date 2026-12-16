@@ -1,3 +1,4 @@
+import { WelcomeIllustration } from '@/components/welcome-illustration'
 import { useMemo, useState } from 'react'
 import { ArrowDownWideNarrow, ArrowUpWideNarrow, Check, ChevronDown, ChevronRight, Lock, Plus, Search, TriangleAlert, X } from 'lucide-react'
 import { HostEditorDialog } from '@/components/host-editor-dialog'
@@ -265,6 +266,7 @@ export function MobileHostsPage({
 
         {scoped.length === 0 ? (
           <div data-testid="mobile-hosts-empty" className="sb-card px-4 py-8 text-center">
+            <div className="host-empty-art mobile"><WelcomeIllustration hosts /></div>
             <p className="text-[15px] font-semibold text-[var(--workspace-text-strong)]">{c.empty}</p>
             <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{c.emptyHint}</p>
           </div>

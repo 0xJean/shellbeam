@@ -1164,6 +1164,23 @@ export function PcLayout() {
           />
         </Suspense>
       )}
+      <div className="flex min-h-0 flex-1">
+        {showDashboardLayer && (
+          <PcNavSidebar activeNav={app.pcSidebarNav} onNavChange={(nav) => { app.setPcSidebarNav(nav); setShowQuickConnect(false) }}
+              onOpenSearch={() => app.setCommandPaletteOpen(true)}
+              counts={{ hosts: hostsCtx.hosts.filter((host) => !host.vaultId || host.vaultId === vault.activeVaultId).length, snippets: snippets.snippets.length, forwardsRunning: forwardSummary.running.size }}
+              vault={{
+                name: vault.vaults.find((entry) => entry.id === vault.activeVaultId)?.name ?? '',
+                vaults: vault.vaults,
+                activeVaultId: vault.activeVaultId,
+                unlocked: !!vault.vaultStatusState?.unlocked,
+                autoLockMinutes: vault.vaultAutoLockMinutes,
+                onSwitch: vault.setActiveVaultId,
+                onManage: () => { requestSettingsCategory('security'); app.setPcSidebarNav('settings'); setShowQuickConnect(false) },
+                onLock: () => void vault.handleLock(),
+              }} />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
       {(!hasVerticalBar || sessions.pcSessionTabs.length > 0) && (
       <div className="hidden shrink-0 md:block">
         <PcSessionTabBar
@@ -1178,6 +1195,7 @@ export function PcLayout() {
           onNewConnection={handlePcNewConnection}
           onToggleSplit={canToggleSplit ? handleToggleSplit : undefined}
           hosts={hostsCtx.hosts}
+          onOpenSearch={() => app.setCommandPaletteOpen(true)}
           onToggleAi={() => { if (sessions.pcActiveSessionId) requestTerminalAiToggle(sessions.pcActiveSessionId) }}
           aiOpen={!!sessions.pcActiveSessionId && terminalAiOpen[sessions.pcActiveSessionId] === true}
           theme={app.theme}
@@ -1296,7 +1314,11 @@ export function PcLayout() {
                         <Suspense fallback={<SessionSurfaceFallback />}>
                           <WorkspaceShell
                             surfaceVisible={workspaceMode && terminalSurfaceVisible}
-                            onBackToHosts={() => app.setPcSidebarNav('hosts')}
+                            onNavigate={(page) => {
+                              sessions.setPcActiveSessionId(null)
+                              setShowQuickConnect(false)
+                              app.setPcSidebarNav(page)
+                            }}
                             sessionConnectionKey={sessionInfo?.connectionKey}
                             sessionVaultId={sessionInfo?.vaultId}
                             activeVaultId={vault.activeVaultId}
@@ -1541,19 +1563,6 @@ export function PcLayout() {
         {/* Dashboard layer: always shown on mobile when not on 'terminal', and on desktop when no session tab is active. */}
         {showDashboardLayer && (
           <div className="flex h-full">
-            <PcNavSidebar activeNav={app.pcSidebarNav} onNavChange={(nav) => { app.setPcSidebarNav(nav); setShowQuickConnect(false) }}
-              onOpenSearch={() => app.setCommandPaletteOpen(true)}
-              counts={{ hosts: hostsCtx.hosts.filter((host) => !host.vaultId || host.vaultId === vault.activeVaultId).length, snippets: snippets.snippets.length, forwardsRunning: forwardSummary.running.size }}
-              vault={{
-                name: vault.vaults.find((entry) => entry.id === vault.activeVaultId)?.name ?? '',
-                vaults: vault.vaults,
-                activeVaultId: vault.activeVaultId,
-                unlocked: !!vault.vaultStatusState?.unlocked,
-                autoLockMinutes: vault.vaultAutoLockMinutes,
-                onSwitch: vault.setActiveVaultId,
-                onManage: () => { requestSettingsCategory('security'); app.setPcSidebarNav('settings'); setShowQuickConnect(false) },
-                onLock: () => void vault.handleLock(),
-              }} />
             <div className="mobile-safe-pb relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-workspace-content" style={{ WebkitOverflowScrolling: 'touch' }}>
               {showQuickConnect ? (
                 <Suspense fallback={<DashboardSectionFallback />}>
@@ -1599,7 +1608,7 @@ export function PcLayout() {
               )}
               {app.pcSidebarNav === 'dashboard' && (
                 <Suspense fallback={<DashboardSectionFallback />}>
-                  <div className="min-h-full p-4 md:p-6">
+                  <div className="console-body min-h-full p-4 md:p-6">
                     <FleetDashboard
                       hosts={hostsCtx.hosts}
                       vaultId={vault.activeVaultId}
@@ -1614,7 +1623,7 @@ export function PcLayout() {
               )}
               {app.pcSidebarNav === 'hosts' && (isMd ? (
                 <Suspense fallback={<DashboardSectionFallback />}>
-                  <div className="min-h-full p-4 md:p-6">
+                  <div className="console-body min-h-full p-4 md:p-6">
                     <HostsDashboard
                       activeVaultId={vault.activeVaultId}
                       hosts={hostsCtx.hosts}
@@ -1876,6 +1885,8 @@ export function PcLayout() {
             </div>
           </div>
         )}
+      </div>
+        </div>
       </div>
       {!inActiveMobileTerminal && (
         <MobileBottomNav

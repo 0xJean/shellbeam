@@ -263,7 +263,7 @@ export function WorkspaceMobileShell({
             <div
               className={activeApp === 'browser'
                 ? 'flex-1 overflow-hidden bg-workspace-shell'
-                : 'flex-1 overflow-auto bg-workspace-shell px-3 py-3'}
+                : 'workspace-mobile-content flex-1 overflow-auto bg-workspace-shell px-3 py-3'}
             >
               {content}
             </div>

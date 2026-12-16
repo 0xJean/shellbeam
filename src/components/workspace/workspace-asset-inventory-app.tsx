@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { hasSshConnection } from '@/lib/hosts'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import type { HostProfile } from '@/lib/hosts'
@@ -815,7 +816,7 @@ function AssetInventoryHeader({
     <header className="space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0">
-          <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('nav.assetInventory')}</h1>
+          <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="inventory" />{t('nav.assetInventory')}</h1>
           <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">
             {t('workspace.asset.description')} · {minutesAgo == null ? t('workspace.asset.waitingScan') : t('workspace.asset.lastScanAgo', { minutes: minutesAgo })}
             {cachedCount > 0 && <> · {t('workspace.asset.cachedNote', { count: cachedCount })}</>}

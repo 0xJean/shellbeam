@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVault } from '@/contexts/vault-context'
 import { Trash2, RefreshCw, Fingerprint, ShieldAlert, Search, Copy } from 'lucide-react'
@@ -103,7 +104,7 @@ export function KnownHostsPanel({ onOutput, onError, hosts }: KnownHostsPanelPro
     <div data-tour="known-hosts-page" className="flex w-full flex-col gap-4 px-6 py-6 text-[var(--workspace-text)]">
       <header data-tour="known-hosts-header" className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('knownHosts.title')}</h2>
+          <h2 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="trusted" />{t('knownHosts.title')}</h2>
           <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">
             {entries.length > 0 ? fill(c.summary, { n: entries.length }) : t('knownHosts.desc')}
           </p>

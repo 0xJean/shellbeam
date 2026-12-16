@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   Code2,
@@ -195,7 +196,7 @@ export function SnippetPanel({
       <div className="shrink-0 px-4 pb-4 pt-5 md:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h2 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('snippets.title')}</h2>
+            <h2 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="snippets" />{t('snippets.title')}</h2>
             <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">
               {snippets.length > 0 ? fill(c.summary, { count: snippets.length }) : t('snippets.saveDesc')}
               <span className="text-[var(--workspace-text-subtle)]"> · </span>

@@ -86,7 +86,7 @@ export function HostListScrollArea({ children, monitoring = true, resources = fa
         </div>
       )}
       <div ref={viewportRef} id={viewportId} data-testid="host-list-scroll-viewport" onScroll={readPosition} className="workspace-scrollbar-hidden workspace-horizontal-scroll min-w-0 overflow-x-auto overscroll-x-contain rounded-b-2xl">
-        <div ref={contentRef} className={monitoring ? 'xl:min-w-[91rem]' : resources ? 'xl:min-w-[74rem]' : 'xl:min-w-[60rem]'}>{children}</div>
+        <div ref={contentRef} className={monitoring ? 'md:min-w-[91rem]' : resources ? 'md:min-w-[62.5rem]' : 'md:min-w-[53rem]'}>{children}</div>
       </div>
     </div>
   )

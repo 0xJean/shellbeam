@@ -35,6 +35,11 @@ export default defineConfig({
           if (normalizedId.includes('/src/lib/locales/zh-CN.ts')) {
             return 'locale-zh'
           }
+          // Forms and the translator are shared by the assistant and the workspace.
+          // Give them a stable owner instead of pulling one feature into the other.
+          if (normalizedId.includes('/src/components/ui/') || normalizedId.endsWith('/src/lib/i18n.tsx') || normalizedId.endsWith('/src/lib/utils.ts')) {
+            return 'shared-ui'
+          }
           if (normalizedId.includes('/src/components/ai-') || normalizedId.includes('/src/lib/ai-')) {
             return 'feature-ai'
           }

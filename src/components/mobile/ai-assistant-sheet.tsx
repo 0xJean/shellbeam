@@ -1,4 +1,5 @@
 import { useT } from '@/lib/i18n'
+import { aiAssistantCopy } from '@/lib/locales/ai-assistant'
 import { mobileTerminalV3Copy } from '@/lib/locales/app-extras'
 import { companionCopy } from '@/lib/locales/companion'
 import { fill } from '@/lib/locales/probe-install'
@@ -129,6 +130,16 @@ export function AiAssistantSheet({
         )}
 
         <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3 pt-2">
+          {!messages.length && !isStreaming && !error && (
+            <div className="ai-picks">
+              <p>{aiAssistantCopy[locale].examplesTitle}</p>
+              {aiAssistantCopy[locale].quickPrompts.map(prompt => (
+                <button type="button" key={prompt} onClick={() => { onInputChange(prompt); inputRef.current?.focus() }}>
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
           {messages.map((msg) => {
             if (msg.role === 'user') return (
               <div key={msg.id} className="flex justify-end">

@@ -26,7 +26,7 @@ import {
   Sun,
   Moon,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { AppUpdateReminder } from '@/components/app-update'
 import { useAppUpdateReminderVersion } from '@/lib/app-update'
 import { cn } from '@/lib/utils'
@@ -135,6 +135,7 @@ function readStoredNavCollapsed(): boolean {
 export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSearch }: PcNavSidebarProps) {
   const { t, locale } = useT()
   const { verticalBarEdge } = useBarLayout()
+  const gridId = useId()
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false)
   const mobileClient = isMobileDevice()
   const viewportTier = useViewportTier()
@@ -159,7 +160,7 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
   const companionWorkspace = useCompanionWorkspace()
   const navResize = useResizablePanel({
     storageKey: 'pcNavSidebar',
-    defaultSize: 224,
+    defaultSize: 212,
     minSize: 172,
     maxSize: 340,
     edge: 'right',
@@ -216,8 +217,7 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
     const { active, label, icon } = resolveNavMeta(id)
     return (
       <button key={id} data-testid={closeOverlay ? `pc-nav-drawer-${id}` : `pc-nav-${id}`} type="button" aria-current={active ? 'page' : undefined} onClick={() => handleSelectNav(id, closeOverlay)}
-        className={cn('flex w-full items-center gap-2.5 rounded-md px-2.5 py-[7px] text-left text-[13px] transition-colors',
-          active ? 'bg-[var(--workspace-nav-active-bg)] font-medium text-workspace-nav-active shadow-[inset_0_0_0_1px_var(--workspace-border-soft)]' : 'text-workspace-nav hover:bg-[var(--workspace-nav-hover-bg)] hover:text-[var(--workspace-nav-hover-text)]')}>
+        className="console-link">
         <span className="shrink-0 [&_svg]:h-4 [&_svg]:w-4">{icon}</span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {meta(id)}
@@ -245,35 +245,54 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
 
   const group = (titleKey: string, ids: SidebarNavId[], closeOverlay = false) => (
     <div className="space-y-0.5">
-      <div className="px-2.5 pb-1 pt-3 text-[11px] font-medium text-[var(--workspace-text-subtle)]">{t(titleKey)}</div>
+      <div className="console-group">{t(titleKey)}</div>
       {ids.map((id) => renderExpandedItem(id, closeOverlay))}
     </div>
   )
 
   const renderFullSidebarBody = (inOverlay: boolean) => (
     <>
-      <div className="relative px-3 pb-2 pt-3">
-        <div className="flex items-center gap-1">
-          <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-vault' : 'pc-nav-vault'} aria-haspopup="menu" aria-expanded={vaultMenuOpen} disabled={!vault} onClick={() => setVaultMenuOpen((open) => !open)}
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors enabled:hover:bg-[var(--workspace-nav-hover-bg)]">
-            <img src={logoSrc} alt="" className="h-8 w-8 shrink-0 rounded-lg" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold leading-tight tracking-tight text-[var(--workspace-text-strong)]">ShellBeam</span>
-              {vault && <span className="block truncate text-[11px] text-[var(--workspace-text-muted)]">{vault.name}</span>}
-            </span>
-            {vault && <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--workspace-text-subtle)]" />}
-          </button>
-          <button
-            type="button"
-            data-testid={inOverlay ? 'pc-nav-drawer-close' : 'pc-nav-collapse-toggle'}
-            aria-label={collapseLabel}
-            title={collapseLabel}
-            onClick={() => (inOverlay ? setMediumDrawerOpen(false) : toggleDesktopCollapse())}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--workspace-text-muted)] transition-colors hover:bg-[var(--workspace-nav-hover-bg)] hover:text-[var(--workspace-text-strong)]"
-          >
-            <PanelLeftClose className="h-4 w-4" />
+      <svg className="console-traces" viewBox="0 0 230 164" aria-hidden="true">
+        <defs>
+          <pattern id={gridId} width="48" height="24" patternUnits="userSpaceOnUse">
+            <path d="M0 12 24 0 48 12 24 24Z" fill="none" stroke="currentColor" strokeWidth=".65" />
+          </pattern>
+        </defs>
+        <rect width="230" height="164" fill={`url(#${gridId})`} opacity=".3" />
+        <path d="m-40 53 91 45h55l146 73M242 16 130 72H87L0 28M20 155l48-24h48l70-35" stroke="currentColor" opacity=".72" fill="none" />
+        <g fill="currentColor"><circle cx="186" cy="96" r="2.5" /><circle cx="106" cy="98" r="2" /><circle cx="130" cy="72" r="2" /></g>
+      </svg>
+      <div className="relative shrink-0">
+        <div className="console-brand">
+          <img src={logoSrc} alt="" width="36" height="36" />
+          <span className="min-w-0 flex-1 truncate">ShellBeam</span>
+          {onOpenSearch && (
+            <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-search' : 'pc-nav-search'} aria-label={t('nav.search')}
+              title={t('nav.search')} onClick={() => { if (inOverlay) setMediumDrawerOpen(false); onOpenSearch() }}>
+              <Search size={16} />
+            </button>
+          )}
+          <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-close' : 'pc-nav-collapse-toggle'}
+            aria-label={collapseLabel} title={collapseLabel}
+            onClick={() => (inOverlay ? setMediumDrawerOpen(false) : toggleDesktopCollapse())}>
+            <PanelLeftClose size={17} />
           </button>
         </div>
+        {vault && (
+          <div className="console-vault" data-testid={inOverlay ? 'pc-nav-drawer-vault-status' : 'pc-nav-vault-status'}>
+            {vault.unlocked ? (
+              <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-lock' : 'pc-nav-lock'} onClick={vault.onLock}
+                aria-label={t('nav.lockNow')} title={[t('nav.vaultUnlocked'), t('nav.autoLockHint', { minutes: vault.autoLockMinutes }), t('nav.lockNow')].join(' · ')}>
+                <LockOpen size={16} />
+              </button>
+            ) : <span title={t('nav.vaultLocked')}><Lock size={16} aria-label={t('nav.vaultLocked')} /></span>}
+            <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-vault' : 'pc-nav-vault'}
+              aria-haspopup="menu" aria-expanded={vaultMenuOpen} onClick={() => setVaultMenuOpen(open => !open)}>
+              <span className="flex-1 truncate text-left">{vault.name}</span>
+              <ChevronsUpDown size={14} />
+            </button>
+          </div>
+        )}
         {vault && vaultMenuOpen && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setVaultMenuOpen(false)} />
@@ -290,32 +309,14 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
             </div>
           </>
         )}
-        {onOpenSearch && (
-          <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-search' : 'pc-nav-search'} onClick={() => { if (inOverlay) setMediumDrawerOpen(false); onOpenSearch() }}
-            className="mt-2 flex h-8 w-full items-center gap-2 rounded-md border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-input)] px-2.5 text-[12px] text-[var(--workspace-text-subtle)] transition-colors hover:border-[color:var(--workspace-border-strong)]">
-            <Search className="h-3.5 w-3.5 shrink-0" /><span className="flex-1 truncate text-left">{t('nav.search')}</span>
-            {!mobileClient && <kbd className="rounded border border-[color:var(--workspace-border-soft)] px-1 font-sans text-[10px]">⌘K</kbd>}
-          </button>
-        )}
       </div>
-
-      <nav className="flex-1 overflow-y-auto px-2 pb-2">
+      <nav className="min-h-0 flex-1 overflow-y-auto pb-2 [scrollbar-width:none]">
         {group('nav.groupWorkspace', WORKSPACE_IDS, inOverlay)}
         {group('nav.groupLibrary', LIBRARY_IDS, inOverlay)}
       </nav>
 
-      <div className="space-y-0.5 border-t border-[color:var(--workspace-border-soft)] px-2 py-2">{FOOTER_IDS.map((id) => renderExpandedItem(id, inOverlay))}</div>
-      <AppUpdateReminder className="mx-3 mb-2" />
-      {vault && (
-        <div data-testid={inOverlay ? 'pc-nav-drawer-vault-status' : 'pc-nav-vault-status'} className="mx-3 mb-3 flex items-center gap-2.5 rounded-lg bg-[var(--workspace-surface-800)] px-3 py-2">
-          {vault.unlocked ? <LockOpen className="h-4 w-4 shrink-0 text-[color:var(--workspace-status-good)]" /> : <Lock className="h-4 w-4 shrink-0 text-[var(--workspace-text-muted)]" />}
-          <span className="min-w-0 flex-1">
-            <span className="block text-[12px] font-medium text-[var(--workspace-text-strong)]">{vault.unlocked ? t('nav.vaultUnlocked') : t('nav.vaultLocked')}</span>
-            {vault.unlocked && <span className="block truncate text-[11px] text-[var(--workspace-text-muted)]">{t('nav.autoLockHint', { minutes: vault.autoLockMinutes })}</span>}
-          </span>
-          {vault.unlocked && <button type="button" data-testid={inOverlay ? 'pc-nav-drawer-lock' : 'pc-nav-lock'} aria-label={t('nav.lockNow')} title={t('nav.lockNow')} onClick={vault.onLock} className="rounded-md p-1 text-[var(--workspace-text-muted)] hover:bg-[var(--workspace-nav-hover-bg)] hover:text-[var(--workspace-text-strong)]"><Lock className="h-3.5 w-3.5" /></button>}
-        </div>
-      )}
+      <div className="console-foot">{FOOTER_IDS.map((id) => renderExpandedItem(id, inOverlay))}</div>
+      <AppUpdateReminder className="relative mt-1" />
     </>
   )
 
@@ -326,7 +327,7 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
   return (
     <>
     {isRail ? (
-      <aside data-testid="pc-nav-sidebar" data-compact="true" className="hidden w-[56px] shrink-0 flex-col items-center border-r border-[color:var(--workspace-border-soft)] bg-[var(--workspace-nav-translucent)] py-2 md:flex">
+      <aside data-testid="pc-nav-sidebar" data-compact="true" className="console-rail hidden w-[56px] shrink-0 flex-col items-center border-r border-[color:var(--workspace-border-soft)] bg-[var(--workspace-nav-translucent)] py-2 md:flex">
         <div className="flex w-full shrink-0 flex-col items-center gap-1 border-b border-[color:var(--workspace-border-soft)] px-1 pb-2 [@media(max-height:740px)]:gap-0.5 [@media(max-height:740px)]:pb-1.5">
           <button
             type="button"
@@ -376,7 +377,7 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
       </aside>
     ) : (
       <>
-        <aside data-testid="pc-nav-sidebar" data-compact="false" style={{ width: `${navResize.size}px` }} className="hidden shrink-0 flex-col bg-[var(--workspace-nav-translucent)] md:flex">
+        <aside data-testid="pc-nav-sidebar" data-compact="false" style={{ width: `${navResize.size}px` }} className="console-nav hidden shrink-0 flex-col md:flex">
           {renderFullSidebarBody(false)}
         </aside>
         <PanelResizeHandle
@@ -391,7 +392,7 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
     {isMedium && mediumDrawerOpen && (
       <div className="fixed inset-0 z-50 hidden md:flex" role="dialog" aria-modal="true" aria-label={expandLabel}>
         <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" onClick={() => setMediumDrawerOpen(false)} />
-        <aside data-testid="pc-nav-drawer" className="relative z-10 flex h-full w-[248px] max-w-[78vw] flex-col border-r border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-950)] shadow-2xl">
+        <aside data-testid="pc-nav-drawer" className="console-nav relative z-10 flex h-full w-[248px] max-w-[78vw] flex-col border-r border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-950)] shadow-2xl">
           {renderFullSidebarBody(true)}
         </aside>
       </div>

@@ -100,7 +100,12 @@ describe('AICommandBar', () => {
 
   it('scrolls to the latest message when the panel opens', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
-    const view = render(<AICommandBar {...base} visible={false} />)
+    const view = render(<AICommandBar {...base} />)
+    expect(view.container.querySelector('.overflow-y-auto')?.scrollTop).toBe(0)
+    ask()
+    act(() => { callbacks.onToken('# Ready'); callbacks.onDone() })
+    view.rerender(<AICommandBar {...base} visible={false} />)
+    expect(view.container.querySelector('.overflow-y-auto')).toBeNull()
     view.rerender(<AICommandBar {...base} />)
     const scroller = [...view.container.querySelectorAll<HTMLElement>('.overflow-y-auto')].find((element) => element.scrollTop === 900)
     expect(scroller).toBeTruthy()
@@ -110,6 +115,8 @@ describe('AICommandBar', () => {
   it('keeps following content that appears after opening, until the user scrolls up', async () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
     const view = render(<AICommandBar {...base} />)
+    ask()
+    act(() => { callbacks.onToken('# Ready'); callbacks.onDone() })
     const scroller = [...view.container.querySelectorAll<HTMLElement>('.overflow-y-auto')].find((element) => element.scrollTop === 900) as HTMLElement
     height.mockReturnValue(1200)
     await act(async () => { scroller.appendChild(document.createElement('div')); await Promise.resolve() })

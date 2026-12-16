@@ -23,6 +23,7 @@ interface WorkspaceShellProps {
   resolveAuthSecret?: (host: HostProfile) => Promise<string>
   activeApp: WorkspaceAppId
   onSelectApp: (app: WorkspaceAppId) => void
+  onNavigate?: (page: 'dashboard' | 'hosts' | 'guide' | 'settings') => void
   onOpenTerminal?: (host: HostProfile) => void
   onOpenProviderConsole?: (url: string, host: HostProfile) => void
   onEditHost?: (host: HostProfile) => void

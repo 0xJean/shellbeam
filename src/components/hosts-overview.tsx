@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Activity, ArrowRightLeft, Box, Cpu, HardDrive, HeartPulse, Layers, Radar, RotateCw, Siren, X } from 'lucide-react'
+import { Activity, ArrowRightLeft, Box, Clock3, CloudOff, HeartPulse, Layers, Radar, RotateCw, Siren, X } from 'lucide-react'
+import { WelcomeIllustration } from './welcome-illustration'
 import { Button } from '@/components/ui/button'
 import { ProbeBatchInstallDialog } from '@/components/probe-batch-install'
 import { loadProbeInstallReadiness, PROBE_DEPLOYMENT_CHANGED_EVENT } from '@/hooks/use-probe-install-readiness'
@@ -16,20 +17,18 @@ import { cn } from '@/lib/utils'
 
 export interface HostReading { host: HostProfile; cpu: number | null | undefined; disk: number | null | undefined; os?: string | null }
 
-function Kpi({ icon, label, value, sub, badge, tone, onClick }: { icon: ReactNode; label: string; value: ReactNode; sub: string; badge?: ReactNode; tone?: 'warn'; onClick?: () => void }) {
+function HostStat({ icon, label, value, onClick, tone }: {
+  icon: ReactNode
+  label: string
+  value: number
+  onClick?: () => void
+  tone: string
+}) {
   const Tag = onClick ? 'button' : 'div'
   return (
-    <Tag type={onClick ? 'button' : undefined} onClick={onClick}
-      className={cn('sb-card flex min-w-0 flex-col gap-1 px-4 py-3 text-left', onClick && 'cursor-pointer')}>
-      <span className="flex items-center justify-between gap-2 text-xs text-[var(--workspace-text-muted)]">
-        <span className="truncate">{label}</span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          {badge}
-          <span className="text-[var(--workspace-text-subtle)]" aria-hidden="true">{icon}</span>
-        </span>
-      </span>
-      <span className={cn('text-[26px] font-semibold leading-tight tracking-tight tabular-nums', tone === 'warn' ? 'text-[color:var(--workspace-status-warn-text)]' : 'text-[var(--workspace-text-strong)]')}>{value}</span>
-      <span className="truncate text-[11px] text-[var(--workspace-text-muted)]">{sub}</span>
+    <Tag type={onClick ? 'button' : undefined} className="host-stat" onClick={onClick}>
+      <span><span style={{ color: tone }}>{icon}</span>{label}</span>
+      <strong>{value}</strong>
     </Tag>
   )
 }
@@ -93,12 +92,26 @@ export function HostKpiRow({
       {locale === 'zh-CN' ? `到期 ${billingSummary.expiringCount}` : `Expiring ${billingSummary.expiringCount}`}
     </button>
   ) : undefined
+  const zh = locale === 'zh-CN'
   return (
-    <div data-testid="host-kpis" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <Kpi icon={<Activity className="h-4 w-4" />} label={c.online} badge={expiringBadge} value={<>{online}<small className="ml-1 text-sm font-medium text-[var(--workspace-text-muted)]">/ {total}</small></>} sub={onlineSub} />
-      <Kpi icon={<Siren className="h-4 w-4" />} label={c.alerts} value={openAlerts} tone={openAlerts > 0 ? 'warn' : undefined} sub={openAlerts > 0 ? c.alertsSub : c.alertsNone} onClick={openAlerts > 0 ? onOpenAlerts : undefined} />
-      <Kpi icon={<Cpu className="h-4 w-4" />} label={c.cpu} value={cpu ? `${cpu.average}%` : '—'} sub={cpu ? fill(c.cpuSub, { value: cpu.peak, host: cpu.host }) : c.noData} />
-      <Kpi icon={<HardDrive className="h-4 w-4" />} label={c.disk} value={disk ? `${disk.average}%` : '—'} sub={disk ? fill(c.diskSub, { value: disk.peak, host: disk.host }) : c.noData} />
+    <div data-testid="host-kpis" className="host-summary">
+      <div className="host-strip sb-card">
+        <div className="host-stat host-count">
+          <WelcomeIllustration hosts />
+          <span>{zh ? '全部主机' : 'All hosts'}</span>
+          <strong>{total}</strong>
+        </div>
+        <HostStat label={c.online} icon={<Activity size={16} />} tone="var(--workspace-status-good)" value={online} />
+        <HostStat label={zh ? '离线' : 'Offline'} icon={<CloudOff size={16} />} tone="var(--workspace-status-bad)" value={offline} />
+        <HostStat label={zh ? '待更新' : 'Stale'} icon={<Clock3 size={16} />} tone="var(--workspace-text-muted)" value={stale} />
+        <HostStat label={c.alerts} icon={<Siren size={16} />} tone="var(--workspace-status-warn)" value={openAlerts} onClick={openAlerts > 0 ? onOpenAlerts : undefined} />
+      </div>
+      <div className="host-stat-notes">
+        <span className={monthlySummary ? '' : 'sr-only'}>{onlineSub}</span>
+        {expiringBadge}
+        <span title={cpu ? fill(c.cpuSub, { value: cpu.peak, host: cpu.host }) : c.noData}>{c.cpu} {cpu ? `${cpu.average}%` : '—'}</span>
+        <span title={disk ? fill(c.diskSub, { value: disk.peak, host: disk.host }) : c.noData}>{c.disk} {disk ? `${disk.average}%` : '—'}</span>
+      </div>
     </div>
   )
 }

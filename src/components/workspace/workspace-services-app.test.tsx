@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { triggerMobileBackForTest } from '@/lib/mobile-back'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceServicesApp } from './workspace-services-app'
 
@@ -123,6 +124,49 @@ describe('workspace services app', () => {
     expect(within(list).getAllByTestId('workspace-service-row').map((row) => row.dataset.serviceUnit)).toEqual(['fail2ban.service'])
     fireEvent.click(within(filters).getByRole('button', { name: /All/ }))
     expect(within(list).getAllByTestId('workspace-service-row')).toHaveLength(3)
+  })
+
+  it('keeps searches local and changes the action target only when the user selects a result', async () => {
+    runSshCommand.mockResolvedValue({
+      stdout: 'nginx.service loaded active running Web server\npostgresql.service loaded failed failed Database',
+      stderr: '', exitCode: 0, durationMs: 1,
+    })
+    render(<WorkspaceServicesApp selectedHostId="host-1" hosts={[host]} resolveAuthSecret={async () => 'secret'} />)
+    const panel = screen.getByTestId('workspace-services-app')
+    const search = screen.getByRole('searchbox', { name: 'Find a service' })
+    const list = screen.getByTestId('workspace-services-list')
+    await within(list).findByText('postgresql.service')
+    const reads = runSshCommand.mock.calls.length
+    fireEvent.change(search, { target: { value: 'DATAbaSe' } })
+    expect(within(list).getAllByTestId('workspace-service-row')).toHaveLength(1)
+    expect(panel).toHaveAttribute('data-selected-service', 'nginx.service')
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(panel).toHaveAttribute('data-selected-service', 'postgresql.service')
+    expect(screen.getByRole('button', { name: /restart postgresql.service/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to services' }))
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(within(list).getAllByTestId('workspace-service-row')).toHaveLength(2)
+    expect(runSshCommand.mock.calls).toHaveLength(reads)
+  })
+
+  it('goes back to the list before leaving a phone service and clears old output on a vault switch', async () => {
+    runSshCommand.mockImplementation(async ({ command }) => ({
+      stdout: command.startsWith('systemctl list-units') ? 'nginx.service loaded active running Web server' : 'first vault output',
+      stderr: '', exitCode: 0, durationMs: 1,
+    }))
+    const props = { selectedHostId: host.id, hosts: [host], resolveAuthSecret: async () => 'secret' }
+    const view = render(<WorkspaceServicesApp {...props} mobileVisible vaultId="one" />)
+    const row = await screen.findByTestId('workspace-service-row')
+    fireEvent.click(row)
+    expect(row.closest('[data-detail]')).not.toBeNull()
+    fireEvent.click(screen.getByTestId('workspace-service-status'))
+    expect(await screen.findByText('first vault output')).toBeInTheDocument()
+    act(() => { expect(triggerMobileBackForTest()).toBe(true) })
+    expect(row.closest('[data-detail]')).toBeNull()
+    view.rerender(<WorkspaceServicesApp {...props} mobileVisible vaultId="two" />)
+    await screen.findByTestId('workspace-service-row')
+    expect(screen.queryByText('first vault output')).toBeNull()
+    expect(screen.getByTestId('workspace-services-app')).toHaveAttribute('data-vault-id', 'two')
   })
 
   it('uses host address fallback when host id is unavailable', async () => {

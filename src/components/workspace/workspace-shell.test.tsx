@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { hostConnectionKey, type HostProfile } from '@/lib/hosts'
+import { WORKSPACE_APPS } from '@/lib/workspace'
 import { WorkspaceShell } from './workspace-shell'
 
 vi.mock('@/lib/sessions', () => ({
@@ -107,6 +108,41 @@ describe('workspace shell', () => {
     fireEvent.click(screen.getByTestId('workspace-taskbar-logs'))
     expect(onSelectApp).toHaveBeenLastCalledWith('logs')
     expect(logs).toBeVisible()
+  })
+
+  it('launches exactly the chosen app, tiles existing windows, and keeps the desktop navigable', () => {
+    const onSelectApp = vi.fn()
+    const onNavigate = vi.fn()
+    const props = { sessionId, mobile: false, hostName: 'Test API', hostAddress: '192.0.2.1', onSelectApp, onNavigate }
+    const view = render(<WorkspaceShell {...props} activeApp="overview" />)
+    const rail = screen.getByTestId('workspace-desktop-rail')
+    const shortcuts = within(rail).getAllByRole('button').map((button) => button.dataset.app)
+    expect(shortcuts.sort()).toEqual(WORKSPACE_APPS.filter((app) => app !== 'overview').sort())
+    fireEvent.doubleClick(within(rail).getByRole('button', { name: 'Services' }))
+    expect(onSelectApp).toHaveBeenCalledExactlyOnceWith('services')
+    view.rerender(<WorkspaceShell {...props} activeApp="services" />)
+    const services = screen.getByTestId('workspace-desktop-window-services')
+    expect(screen.queryByTestId('workspace-desktop-window-processes')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All apps' }))
+    const dialog = screen.getByRole('dialog', { name: 'All apps' })
+    const search = within(dialog).getByRole('textbox')
+    fireEvent.change(search, { target: { value: 'logs' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onSelectApp).toHaveBeenLastCalledWith('logs')
+    expect(dialog).not.toBeInTheDocument()
+    view.rerender(<WorkspaceShell {...props} activeApp="logs" />)
+    const logs = screen.getByTestId('workspace-desktop-window-logs')
+    fireEvent.click(screen.getByRole('button', { name: 'Tile side by side' }))
+    expect(logs).toHaveAttribute('data-tile', 'true')
+    expect(services).toHaveAttribute('data-tile', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Cascade windows' }))
+    expect(services).not.toHaveAttribute('data-tile')
+    fireEvent.click(within(logs).getByRole('button', { name: /close logs window/i }))
+    expect(onSelectApp).toHaveBeenLastCalledWith('services')
+    expect(screen.getByTestId('workspace-desktop-window-services')).toBe(services)
+    fireEvent.click(screen.getByRole('button', { name: /ShellBeam Logs/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hosts' }))
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('hosts')
   })
 
   it('renders the mobile shell when mobile is true', () => {
@@ -438,6 +474,10 @@ describe('workspace list layout', () => {
     expect(within(card).getByTestId('workspace-layout-desktop')).toBeInTheDocument()
     const nav = screen.getByTestId('workspace-app-list')
     expect(nav).toHaveTextContent(/Sessions.*Observe.*Manage/)
+    expect(within(nav).getAllByRole('button')).toHaveLength(15)
+    expect(within(nav).getAllByRole('group')).toHaveLength(3)
+    fireEvent.click(within(screen.getByTestId('workspace-list-overview')).getByRole('button', { name: 'Docker' }))
+    expect(onSelectApp).toHaveBeenCalledWith('docker')
     expect(screen.getByTestId('workspace-list-overview')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Open Terminal' }))
     expect(onSelectApp).toHaveBeenCalledWith('terminal')
