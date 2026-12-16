@@ -183,13 +183,19 @@ function readStoredBrowserSwitcherRecents() {
   }
 }
 
-/** true when viewport width ≥ 768 px (Tailwind `md` breakpoint) */
+// Match the md terminal layout and the xl inline tools panel in TerminalRightSidebar.
+const desktopQuery = '(min-width: 768px)'
+const inlineToolsQuery = '(min-width: 1280px)'
 function subscribeMediaQuery(cb: () => void) {
-  const mql = window.matchMedia('(min-width: 768px)')
-  mql.addEventListener('change', cb)
-  return () => mql.removeEventListener('change', cb)
+  const queries = [desktopQuery, inlineToolsQuery].map(query => window.matchMedia(query))
+  for (const query of queries) query.addEventListener('change', cb)
+  return () => { for (const query of queries) query.removeEventListener('change', cb) }
 }
-function getIsMd() { return window.matchMedia('(min-width: 768px)').matches }
+
+function terminalLayout() {
+  if (!window.matchMedia(desktopQuery).matches) return 'mobile'
+  return window.matchMedia(inlineToolsQuery).matches ? 'wide' : 'medium'
+}
 
 function DashboardSectionFallback({ fullHeight = false }: { fullHeight?: boolean }) {
   return (
@@ -330,13 +336,13 @@ export function PcLayout() {
       setIncomingPairBusy(false)
     }
   }
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(() => {
+  const [inlineToolsOpen, setInlineToolsOpen] = useState(() => {
     // Open by default; closing it is remembered.
     try { return localStorage.getItem('shellbeam.rightSidebar') !== 'false' } catch { return true }
   })
-  // On phones the same tools are a sheet over the terminal, so it starts closed and is not remembered.
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
-  const toggleMobileDrawer = useCallback(() => setMobileDrawerOpen((open) => !open), [])
+  // Below xl the panel overlays the terminal and AI, so never restore it from the desktop preference.
+  const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false)
+  const toggleToolsDrawer = useCallback(() => setToolsDrawerOpen((open) => !open), [])
   const lastDashboardNavRef = useRef(pcSidebarNav === 'terminal' ? 'hosts' : pcSidebarNav)
   const browserSwitcherInputRef = useRef<HTMLInputElement | null>(null)
   const observedActiveBrowserTabIdsRef = useRef<string[] | null>(null)
@@ -369,7 +375,9 @@ export function PcLayout() {
     prevNavTabCountRef.current = newCount
   }, [pcSessionTabs.length, setPcSidebarNav])
 
-  const isMd = useSyncExternalStore(subscribeMediaQuery, getIsMd, () => true)
+  const layout = useSyncExternalStore(subscribeMediaQuery, terminalLayout, () => 'wide')
+  const isMd = layout !== 'mobile'
+  const rightSidebarOpen = layout === 'wide' ? inlineToolsOpen : toolsDrawerOpen
   const { verticalBarEdge } = useBarLayout()
   const hasVerticalBar = verticalBarEdge !== 'none'
   const { setPcActiveSessionId } = sessions
@@ -397,23 +405,24 @@ export function PcLayout() {
     }
   }, [isMd, pcActiveSessionId, pcSessionTabs, setPcSidebarNav])
 
-  useEffect(() => {
-    const open = () => {
-      if (!getIsMd()) setMobileDrawerOpen(true)
-      setRightSidebarOpen(true)
-      try { localStorage.setItem('shellbeam.rightSidebar', 'true') } catch { /* ignore */ }
+  const setRightSidebarOpen = useCallback((open: boolean) => {
+    if (layout !== 'wide') {
+      setToolsDrawerOpen(open)
+      return
     }
+    setInlineToolsOpen(open)
+    try { localStorage.setItem('shellbeam.rightSidebar', String(open)) } catch { /* ignore */ }
+  }, [layout])
+
+  useEffect(() => {
+    const open = () => setRightSidebarOpen(true)
     window.addEventListener(TERMINAL_SIDEBAR_TAB_EVENT, open)
     return () => window.removeEventListener(TERMINAL_SIDEBAR_TAB_EVENT, open)
-  }, [])
+  }, [setRightSidebarOpen])
 
   const toggleRightSidebar = useCallback(() => {
-    setRightSidebarOpen((v) => {
-      const next = !v
-      try { localStorage.setItem('shellbeam.rightSidebar', String(next)) } catch { /* ignore */ }
-      return next
-    })
-  }, [])
+    setRightSidebarOpen(!rightSidebarOpen)
+  }, [rightSidebarOpen, setRightSidebarOpen])
 
   const handlePcNewConnection = () => {
     sessions.setPcActiveSessionId(null)
@@ -443,11 +452,12 @@ export function PcLayout() {
   useEffect(() => {
     const onState = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId: string; open: boolean }>).detail
+      if (detail?.open && detail.sessionId === pcActiveSessionId) setToolsDrawerOpen(false)
       if (detail) setTerminalAiOpen((current) => current[detail.sessionId] === detail.open ? current : { ...current, [detail.sessionId]: detail.open })
     }
     window.addEventListener(TERMINAL_AI_STATE_EVENT, onState)
     return () => window.removeEventListener(TERMINAL_AI_STATE_EVENT, onState)
-  }, [])
+  }, [pcActiveSessionId])
 
   // Deep panels (deployment directories) ask for a terminal or SFTP at a path.
   useEffect(() => {
@@ -623,7 +633,7 @@ export function PcLayout() {
   const inActiveMobileTerminal = !isMd && app.pcSidebarNav === 'terminal' && sessions.pcSessionTabs.length > 0 && !showQuickConnect
   const showDashboardLayer = isMd ? !sessions.pcActiveSessionId : app.pcSidebarNav !== 'terminal'
   useMobileBackHandler(!isMd && showQuickConnect, () => setShowQuickConnect(false))
-  useMobileBackHandler(inActiveMobileTerminal && !mobileDrawerOpen, () => {
+  useMobileBackHandler(inActiveMobileTerminal && !toolsDrawerOpen, () => {
     sessions.setPcActiveSessionId(null)
     app.setPcSidebarNav('hosts')
   })
@@ -1384,7 +1394,7 @@ export function PcLayout() {
           app.pcSidebarNav === 'terminal' ? 'z-10' : 'pointer-events-none invisible',
         )}>
           <MobileSessionHeader
-            onOpenDrawer={toggleMobileDrawer}
+            onOpenDrawer={toggleToolsDrawer}
             onBack={() => {
               sessions.setPcActiveSessionId(null)
               app.setPcSidebarNav('hosts')
@@ -1473,8 +1483,8 @@ export function PcLayout() {
                           chromeOnly={showTerminalChrome}
                           initialChunks={sessions.interactiveChunksBySession[tab.sessionId]}
                           onInitialChunksConsumed={handleInitialChunksConsumed}
-                          onToggleRightSidebar={isActive ? toggleMobileDrawer : undefined}
-                          rightSidebarOpen={isActive ? mobileDrawerOpen : undefined}
+                          onToggleRightSidebar={isActive ? toggleToolsDrawer : undefined}
+                          rightSidebarOpen={isActive ? toolsDrawerOpen : undefined}
                         />
                       </div>
                     )}
@@ -1519,8 +1529,8 @@ export function PcLayout() {
               {mobileActiveSessionId && mobileWorkspaceMode === 'terminal' && (
                 <Suspense fallback={null}>
                   <MobileTerminalDrawer
-                    visible={mobileDrawerOpen}
-                    onClose={toggleMobileDrawer}
+                    visible={toolsDrawerOpen}
+                    onClose={toggleToolsDrawer}
                     hostAddress={sessions.pcSessionTabs.find((t) => t.sessionId === mobileActiveSessionId)?.hostAddress ?? ''}
                     snippets={snippets.snippets}
                     onApplySnippet={(cmd) => {

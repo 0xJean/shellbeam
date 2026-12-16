@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TOUR_ROUTES, TOUR_SETTINGS_CATEGORY, type InteractiveTourId } from '@/lib/interactive-tour'
 import { consumeSettingsCategoryRequest } from '@/lib/settings-request'
+import { announceTerminalAiState, requestTerminalSidebarTab } from '@/lib/terminal-events'
 import { PcLayout } from './pc-layout'
 
 vi.mock('@/lib/i18n', () => ({
@@ -43,7 +44,10 @@ vi.mock('@/components/sftp-dual-pane', () => ({ SftpDualPane: () => <div /> }))
 vi.mock('@/components/snippet-panel', () => ({ SnippetPanel: () => <div /> }))
 vi.mock('@/components/ssh-import-dialog', () => ({ SshImportDialog: () => <div data-testid="ssh-import-dialog" /> }))
 vi.mock('@/components/sync-center-panel', () => ({ SyncCenterPanel: () => <div /> }))
-vi.mock('@/components/terminal-right-sidebar', () => ({ TerminalRightSidebar: () => <div /> }))
+vi.mock('@/components/terminal-right-sidebar', () => ({
+  TerminalRightSidebar: ({ visible, onClose }: { visible: boolean; onClose: () => void }) =>
+    visible ? <button data-testid="terminal-tools" onClick={onClose}>Close tools</button> : null,
+}))
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div data-testid="dialog-root">{children}</div> : null,
   DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -267,6 +271,37 @@ describe('pc layout', () => {
       retrySessionConnection: vi.fn(),
     }
     useSessions.mockReturnValue(defaultSessionsValue)
+  })
+
+  it('keeps the tools drawer off the assistant on narrow desktops and preserves the wide preference', async () => {
+    let width = 1120
+    const listeners = new Set<() => void>()
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: (query: string) => ({
+      matches: width >= Number(query.match(/(\d+)px/)?.[1]),
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }) })
+    const resize = (next: number) => act(() => { width = next; listeners.forEach(fn => fn()) })
+    localStorage.setItem('shellbeam.rightSidebar', 'true')
+    useSessions.mockReturnValue({ ...defaultSessionsValue, workspaceBySession: { 'session-1': { mode: 'terminal' } } })
+    render(<PcLayout />)
+    await screen.findByTestId('terminal-view')
+    expect(screen.queryByTestId('terminal-tools')).not.toBeInTheDocument()
+    act(() => requestTerminalSidebarTab('status'))
+    expect(await screen.findByTestId('terminal-tools')).toBeVisible()
+    act(() => announceTerminalAiState('other', true))
+    expect(screen.getByTestId('terminal-tools')).toBeVisible()
+    act(() => announceTerminalAiState('session-1', true))
+    expect(screen.queryByTestId('terminal-tools')).not.toBeInTheDocument()
+    resize(1280)
+    fireEvent.click(await screen.findByTestId('terminal-tools'))
+    expect(localStorage.getItem('shellbeam.rightSidebar')).toBe('false')
+    resize(1120)
+    act(() => requestTerminalSidebarTab('history'))
+    fireEvent.click(await screen.findByTestId('terminal-tools'))
+    resize(1440)
+    expect(screen.queryByTestId('terminal-tools')).not.toBeInTheDocument()
+    expect(localStorage.getItem('shellbeam.rightSidebar')).toBe('false')
   })
 
   it('opens host diagnostics from the host dashboard and displays the session surface', async () => {
