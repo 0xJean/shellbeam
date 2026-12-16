@@ -232,7 +232,7 @@ export function WorkspaceDesktopShell({
     })
   }, [activeApp])
 
-  function renderApp(app: WorkspaceAppId) {
+  function renderApp(app: WorkspaceAppId, visible = surfaceVisible) {
     return (
       <WorkspaceAppContent
         app={app}
@@ -244,7 +244,7 @@ export function WorkspaceDesktopShell({
         hostAddress={hostAddress}
         activeHost={activeHost}
         hosts={hosts}
-        surfaceVisible={surfaceVisible && app === activeApp}
+        surfaceVisible={visible}
         diagnosticLogUnit={diagnosticLogUnit}
         resolveAuthSecret={resolveAuthSecret}
         onSelectApp={onSelectApp}
@@ -382,7 +382,7 @@ export function WorkspaceDesktopShell({
 
   return (
     <DesktopChrome
-      current={activeApp} windows={windows} tiled={tiled} onNavigate={onNavigate}
+      current={activeApp} windows={windows} tiled={tiled} onNavigate={onNavigate} surfaceVisible={surfaceVisible}
       onOpen={(app) => app === 'overview' ? onSelectApp('overview') : focusWindow(app)}
       onHide={minimizeWindow} onClose={closeWindow} onMaximize={toggleMaximize}
       onArrange={arrangeWindows} onList={() => setLayout('list')}
@@ -393,123 +393,124 @@ export function WorkspaceDesktopShell({
         </span>
       )}
     >
-      <div ref={desktopSurfaceRef} className="os-frames">
-        {isOverview && (
-          <DesktopHome
-            hostName={hostName}
-            hostAddress={hostAddress}
-            host={activeHost ?? null}
-            hosts={hosts}
-            vaultId={activeVaultId}
-            network={activeNetwork}
-            inventory={activeInventory}
-            health={health}
-            snapshot={providerView?.metrics ?? null}
-            showIntro={showIntroPanel}
-            onCloseIntro={() => setShowIntroPanel(false)}
-            onSelectApp={onSelectApp}
-            mismatch={sessionVaultMismatch ? <SessionVaultMismatchCard sessionId={sessionId} onContinueInTerminal={() => onSelectApp('terminal')} className="p-0" /> : undefined}
-          />
-        )}
+      {(unobstructed) => (
+        <div ref={desktopSurfaceRef} className="os-frames">
+          {isOverview && (
+            <DesktopHome
+              hostName={hostName}
+              hostAddress={hostAddress}
+              host={activeHost ?? null}
+              hosts={hosts}
+              vaultId={activeVaultId}
+              network={activeNetwork}
+              inventory={activeInventory}
+              health={health}
+              snapshot={providerView?.metrics ?? null}
+              showIntro={showIntroPanel}
+              onCloseIntro={() => setShowIntroPanel(false)}
+              onSelectApp={onSelectApp}
+              mismatch={sessionVaultMismatch ? <SessionVaultMismatchCard sessionId={sessionId} onContinueInTerminal={() => onSelectApp('terminal')} className="p-0" /> : undefined}
+            />
+          )}
 
-        {windows.map((windowState) => {
-          const { app } = windowState
-          const front = app === activeApp
-          const label = appLabel(app)
-          const tile = tiled && tilePair.includes(app)
-          const frame = getDesktopWindowFrame(app)
-          const width = windowState.width ? windowState.width + 'px' : frame.width
-          const height = windowState.height ? windowState.height + 'px' : frame.height
-          return (
-            <section
-              key={app}
-              data-testid={`workspace-desktop-window-${app}`}
-              data-front={front || undefined}
-              data-max={windowState.maximized || undefined}
-              data-tile={tile || undefined}
-              aria-label={label}
-              hidden={isOverview || windowState.minimized}
-              className={cn(
-                // The display class must follow `hidden`, or `flex` would keep a hidden window on screen.
-                isOverview || windowState.minimized ? 'hidden' : 'flex',
-                'os-window absolute flex-col overflow-hidden',
-              )}
-              style={windowState.maximized
-                ? { inset: 0, zIndex: windowState.z }
-                : tile
-                  ? { left: tilePair[0] === app ? 0 : 'calc(50% + 3px)', top: 0, width: 'calc(50% - 3px)', height: '100%', zIndex: windowState.z }
-                  : {
-                      left: 'clamp(0px, ' + windowState.x + 'px, 100% - ' + width + ')',
-                      top: 'clamp(0px, ' + windowState.y + 'px, 100% - ' + height + ')',
-                      width, height, zIndex: windowState.z,
-                    }}
-            >
-              <div
-                data-caption=""
-                className={cn('touch-none', !windowState.maximized && !tile && 'cursor-move')}
-                onPointerDown={(event) => {
-                  if ((event.target as HTMLElement).closest('button')) return
-                  beginDrag(app, event.currentTarget.parentElement!, event.clientX, event.clientY)
-                }}
-                onDoubleClick={(event) => {
-                  if (!(event.target as HTMLElement).closest('button')) toggleMaximize(app)
-                }}
-              >
-                <DesktopBadge app={app} />
-                <b className="shrink-0 font-semibold text-[var(--workspace-text-strong)]">{label}</b>
-                <span className="min-w-0 truncate text-[11.5px] text-[var(--workspace-text-muted)]">{hostTarget}</span>
-                <span className={cn(
-                  'ml-1 shrink-0 rounded-md px-1.5 text-[11px] leading-5',
-                  front ? 'bg-[var(--workspace-status-good-bg)] text-[var(--workspace-status-good-text)]' : 'bg-[var(--workspace-surface-800)] text-[var(--workspace-text-muted)]',
-                )}>
-                  {t(front ? 'workspace.desktop.currentWindow' : 'workspace.desktop.backgroundWindow')}
-                </span>
-                <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                  <button type="button" onClick={() => minimizeWindow(app)} className={WINDOW_BUTTON} aria-label={t('workspace.desktop.minimizeWindow')} title={t('workspace.desktop.minimizeWindow')}>
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleMaximize(app)}
-                    className={WINDOW_BUTTON}
-                    aria-label={t(windowState.maximized ? 'workspace.desktop.restoreWindow' : 'workspace.desktop.maximizeWindow')}
-                    title={t(windowState.maximized ? 'workspace.desktop.restoreWindow' : 'workspace.desktop.maximizeWindow')}
-                  >
-                    {windowState.maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => closeWindow(app)}
-                    className={cn(WINDOW_BUTTON, 'hover:bg-[var(--workspace-status-bad-bg)] hover:text-[var(--workspace-status-bad-text)]')}
-                    aria-label={t('workspace.desktop.closeWindow', { app: label })}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div
-                data-testid="workspace-window-body"
+          {windows.map((windowState) => {
+            const { app } = windowState
+            const front = app === activeApp
+            const label = appLabel(app)
+            const tile = tiled && tilePair.includes(app)
+            const frame = getDesktopWindowFrame(app)
+            const width = windowState.width ? windowState.width + 'px' : frame.width
+            const height = windowState.height ? windowState.height + 'px' : frame.height
+            return (
+              <section
+                key={app}
+                data-testid={`workspace-desktop-window-${app}`}
+                data-front={front || undefined}
+                data-max={windowState.maximized || undefined}
+                data-tile={tile || undefined}
+                aria-label={label}
+                hidden={isOverview || windowState.minimized}
                 className={cn(
-                  'os-body min-h-0 flex-1',
-                  app === 'browser'
-                    ? 'overflow-hidden p-0'
-                    : 'overflow-auto p-4 md:p-5',
+                  // The display class must follow `hidden`, or `flex` would keep a hidden window on screen.
+                  isOverview || windowState.minimized ? 'hidden' : 'flex',
+                  'os-window absolute flex-col overflow-hidden',
                 )}
-                onMouseDown={() => { if (!front) focusWindow(app) }}
+                style={windowState.maximized
+                  ? { inset: 0, zIndex: windowState.z }
+                  : tile
+                    ? { left: tilePair[0] === app ? 0 : 'calc(50% + 3px)', top: 0, width: 'calc(50% - 3px)', height: '100%', zIndex: windowState.z }
+                    : {
+                        left: 'clamp(0px, ' + windowState.x + 'px, 100% - ' + width + ')',
+                        top: 'clamp(0px, ' + windowState.y + 'px, 100% - ' + height + ')',
+                        width, height, zIndex: windowState.z,
+                      }}
               >
-                {renderApp(app)}
-              </div>
-              {!windowState.maximized && !tile && (
-                <WindowResizeHandle
-                  onFocus={() => { if (!front) focusWindow(app) }}
-                  onResize={(width, height) => resizeWindow(app, width, height)}
-                />
-              )}
-            </section>
-          )
-        })}
-      </div>
-
+                <div
+                  data-caption=""
+                  className={cn('touch-none', !windowState.maximized && !tile && 'cursor-move')}
+                  onPointerDown={(event) => {
+                    if ((event.target as HTMLElement).closest('button')) return
+                    beginDrag(app, event.currentTarget.parentElement!, event.clientX, event.clientY)
+                  }}
+                  onDoubleClick={(event) => {
+                    if (!(event.target as HTMLElement).closest('button')) toggleMaximize(app)
+                  }}
+                >
+                  <DesktopBadge app={app} />
+                  <b className="shrink-0 font-semibold text-[var(--workspace-text-strong)]">{label}</b>
+                  <span className="min-w-0 truncate text-[11.5px] text-[var(--workspace-text-muted)]">{hostTarget}</span>
+                  <span className={cn(
+                    'ml-1 shrink-0 rounded-md px-1.5 text-[11px] leading-5',
+                    front ? 'bg-[var(--workspace-status-good-bg)] text-[var(--workspace-status-good-text)]' : 'bg-[var(--workspace-surface-800)] text-[var(--workspace-text-muted)]',
+                  )}>
+                    {t(front ? 'workspace.desktop.currentWindow' : 'workspace.desktop.backgroundWindow')}
+                  </span>
+                  <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                    <button type="button" onClick={() => minimizeWindow(app)} className={WINDOW_BUTTON} aria-label={t('workspace.desktop.minimizeWindow')} title={t('workspace.desktop.minimizeWindow')}>
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleMaximize(app)}
+                      className={WINDOW_BUTTON}
+                      aria-label={t(windowState.maximized ? 'workspace.desktop.restoreWindow' : 'workspace.desktop.maximizeWindow')}
+                      title={t(windowState.maximized ? 'workspace.desktop.restoreWindow' : 'workspace.desktop.maximizeWindow')}
+                    >
+                      {windowState.maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => closeWindow(app)}
+                      className={cn(WINDOW_BUTTON, 'hover:bg-[var(--workspace-status-bad-bg)] hover:text-[var(--workspace-status-bad-text)]')}
+                      aria-label={t('workspace.desktop.closeWindow', { app: label })}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div
+                  data-testid="workspace-window-body"
+                  className={cn(
+                    'os-body min-h-0 flex-1',
+                    app === 'browser'
+                      ? 'overflow-hidden p-0'
+                      : 'overflow-auto p-4 md:p-5',
+                  )}
+                  onMouseDown={() => { if (!front) focusWindow(app) }}
+                >
+                  {renderApp(app, unobstructed && !isOverview && !windowState.minimized && (front || tile))}
+                </div>
+                {!windowState.maximized && !tile && (
+                  <WindowResizeHandle
+                    onFocus={() => { if (!front) focusWindow(app) }}
+                    onResize={(width, height) => resizeWindow(app, width, height)}
+                  />
+                )}
+              </section>
+            )
+          })}
+        </div>
+      )}
     </DesktopChrome>
   )
 }

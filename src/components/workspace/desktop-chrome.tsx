@@ -145,7 +145,8 @@ interface ChromeProps {
   onClose: (app: WorkspaceAppId) => void
   onArrange: () => void
   onList: () => void
-  children: ReactNode
+  surfaceVisible: boolean
+  children: (unobstructed: boolean) => ReactNode
 }
 
 export function DesktopChrome({
@@ -160,6 +161,7 @@ export function DesktopChrome({
   onMaximize,
   onArrange,
   onList,
+  surfaceVisible,
   children,
 }: ChromeProps) {
   const { t } = useT()
@@ -175,6 +177,17 @@ export function DesktopChrome({
       return 0
     }
   })
+  const launcherOpen = menu === 'launch'
+  useEffect(() => {
+    if (!surfaceVisible || launcherOpen) return
+    // The mode switch is outside the desktop. Return '/' to the active desktop
+    // on entry and when the launcher unmounts, without stealing editor focus.
+    const focused = document.activeElement
+    if (focused === document.body || focused?.matches('[data-workspace-mode="workspace"]')) {
+      root.current?.focus({ preventScroll: true })
+    }
+  }, [surfaceVisible, launcherOpen])
+
   const active = windows.find((w) => w.app === current)
   const canTile = !!active && windows.filter((w) => !w.minimized).length === 2
   const matches = apps.filter((app) => (app + appLabel(app)).toLowerCase().includes(query.trim().toLowerCase()))
@@ -282,7 +295,10 @@ export function DesktopChrome({
       tabIndex={-1}
       onKeyDown={(event) => {
         if (
+          surfaceVisible &&
           event.key === '/' &&
+          !event.repeat &&
+          !event.nativeEvent.isComposing &&
           !event.defaultPrevented &&
           !event.ctrlKey &&
           !event.metaKey &&
@@ -401,7 +417,8 @@ export function DesktopChrome({
           </div>
         )}
         <DesktopIcons open={open} onSelect={launch} />
-        {children}
+        {/* Native browser views composite above React menus regardless of z-index. */}
+        {children(surfaceVisible && menu === null)}
       </div>
       <div
         className="os-deck w-full min-w-0 bg-[var(--workspace-surface-900)]"

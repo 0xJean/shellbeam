@@ -1,15 +1,16 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceDesktopShell } from './workspace-desktop-shell'
+import { WorkspaceModeToggle } from './workspace-mode-toggle'
 import { WorkspaceMobileShell } from './workspace-mobile-shell'
 
 const workspaceBrowserAppSpy = vi.fn()
 
 vi.mock('./workspace-browser-app', () => ({
-  WorkspaceBrowserApp: ({ sessionId, onCloseRequest }: { sessionId: string; onCloseRequest?: () => void }) => {
+  WorkspaceBrowserApp: ({ sessionId, visible, onCloseRequest }: { sessionId: string; visible: boolean; onCloseRequest?: () => void }) => {
     workspaceBrowserAppSpy({ sessionId, onCloseRequest })
     return (
-      <div data-testid="workspace-browser-app" data-session-id={sessionId}>
+      <div data-testid="workspace-browser-app" data-session-id={sessionId} data-surface={visible}>
         browser app
       </div>
     )
@@ -19,6 +20,49 @@ vi.mock('./workspace-browser-app', () => ({
 describe('workspace browser layout', () => {
   // These cover the windowed desktop layout; the list layout is the default.
   beforeEach(() => { localStorage.setItem('shellbeam.workspace.layout', 'desktop') })
+  const desktop = { sessionId: 'session-1', hostName: 'Production API', hostAddress: '10.0.0.15', onSelectApp: vi.fn() }
+
+  it('hides the native surface under menus and restores launcher keyboard access on entry and escape', () => {
+    const renderShell = (visible: boolean) => <>
+      <WorkspaceModeToggle mode={visible ? 'workspace' : 'terminal'} onChange={vi.fn()} />
+      <WorkspaceDesktopShell {...desktop} activeApp="browser" surfaceVisible={visible} />
+    </>
+    const view = render(renderShell(false))
+    const browser = screen.getByTestId('workspace-browser-app')
+    expect(browser).toHaveAttribute('data-surface', 'false')
+    screen.getByRole('button', { name: 'Workspace' }).focus()
+    view.rerender(renderShell(true))
+    const root = screen.getByTestId('workspace-desktop-shell')
+    expect(root).toHaveFocus()
+    expect(browser).toHaveAttribute('data-surface', 'true')
+    fireEvent.keyDown(root, { key: '/' })
+    expect(screen.getByRole('dialog', { name: 'All apps' })).toBeVisible()
+    expect(browser).toHaveAttribute('data-surface', 'false')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(root).toHaveFocus()
+    expect(browser).toHaveAttribute('data-surface', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'All apps' }))
+    expect(browser).toHaveAttribute('data-surface', 'false')
+    view.rerender(renderShell(false))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(browser).toHaveAttribute('data-surface', 'false')
+  })
+
+  it('keeps a browser visible beside the focused tile and hides it behind overlapping windows and overview', () => {
+    const view = render(<WorkspaceDesktopShell {...desktop} activeApp="browser" />)
+    const browser = screen.getByTestId('workspace-browser-app')
+    view.rerender(<WorkspaceDesktopShell {...desktop} activeApp="fileTransfer" />)
+    expect(browser).toHaveAttribute('data-surface', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Tile side by side' }))
+    expect(browser).toHaveAttribute('data-surface', 'true')
+    view.rerender(<WorkspaceDesktopShell {...desktop} activeApp="overview" />)
+    expect(browser).toHaveAttribute('data-surface', 'false')
+    view.rerender(<WorkspaceDesktopShell {...desktop} activeApp="fileTransfer" />)
+    expect(browser).toHaveAttribute('data-surface', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Cascade windows' }))
+    expect(browser).toHaveAttribute('data-surface', 'false')
+  })
+
   it('returns desktop workspace browser closes back to overview', () => {
     const onSelectApp = vi.fn()
 

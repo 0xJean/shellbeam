@@ -390,7 +390,7 @@ export function PcNavSidebar({ activeNav, onNavChange, vault, counts, onOpenSear
       </>
     )}
     {isMedium && mediumDrawerOpen && (
-      <div className="fixed inset-0 z-50 hidden md:flex" role="dialog" aria-modal="true" aria-label={expandLabel}>
+      <div className="fixed inset-0 z-[60] hidden md:flex" role="dialog" aria-modal="true" aria-label={expandLabel}>
         <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" onClick={() => setMediumDrawerOpen(false)} />
         <aside data-testid="pc-nav-drawer" className="console-nav relative z-10 flex h-full w-[248px] max-w-[78vw] flex-col border-r border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-950)] shadow-2xl">
           {renderFullSidebarBody(true)}
