@@ -1,6 +1,8 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EmbeddedBrowserWebview } from './embedded-browser-webview'
+import { Dialog } from '@/components/ui/dialog'
+import { CommandPalette } from '@/components/command-palette'
 
 const native = vi.hoisted(() => ({
   open: vi.fn(async () => {}),
@@ -42,6 +44,51 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 const props = { sessionId: 's', source: null, sourceRevision: 0 }
 
 describe('EmbeddedBrowserWebview', () => {
+  it('makes global quick search usable over a visible browser', async () => {
+    render(<EmbeddedBrowserWebview {...props} browserId="search" visible />)
+    await flush()
+    native.show.mockClear()
+    const palette = render(
+      <CommandPalette open onClose={vi.fn()} hosts={[]} historyEntries={[]} selectedHostId={null} onSelectHost={vi.fn()} />,
+    )
+    await flush()
+    expect(native.hide).toHaveBeenCalledWith('search')
+    palette.unmount()
+    await flush()
+    expect(native.show).toHaveBeenCalledWith('search')
+  })
+
+  it('keeps a tiled page loaded but hidden until the last modal closes', async () => {
+    const view = render(<EmbeddedBrowserWebview {...props} browserId="tile" visible />)
+    await flush()
+    expect(native.show).toHaveBeenCalledWith('tile')
+    native.show.mockClear()
+    const prompt = render(<Dialog open onOpenChange={vi.fn()}>New folder</Dialog>)
+    await flush()
+    expect(native.hide).toHaveBeenCalledWith('tile')
+    const confirm = render(<Dialog open onOpenChange={vi.fn()}>Confirm</Dialog>)
+    prompt.unmount()
+    await flush()
+    expect(native.show).not.toHaveBeenCalled()
+    confirm.unmount()
+    await flush()
+    expect(native.show).toHaveBeenCalledWith('tile')
+    expect(native.open).toHaveBeenCalledTimes(1)
+    expect(native.close).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('does not reveal a page that lost focus while a dialog was open', async () => {
+    const prompt = render(<Dialog open onOpenChange={vi.fn()}>Rename</Dialog>)
+    const view = render(<EmbeddedBrowserWebview {...props} browserId="inactive" visible />)
+    await flush()
+    expect(native.show).not.toHaveBeenCalled()
+    view.rerender(<EmbeddedBrowserWebview {...props} browserId="inactive" visible={false} />)
+    prompt.unmount()
+    await flush()
+    expect(native.show).not.toHaveBeenCalled()
+  })
+
   it('follows a container that moves without changing size', async () => {
     render(<EmbeddedBrowserWebview {...props} browserId="move" visible />)
     await flush()
