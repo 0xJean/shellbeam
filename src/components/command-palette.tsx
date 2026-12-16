@@ -5,6 +5,7 @@ import type { HostProfile } from '@/lib/hosts'
 import type { HistoryEntry } from '@/lib/history'
 import { cn } from '@/lib/utils'
 import { useHostNetworkMetadata } from '@/hooks/use-host-network-metadata'
+import { useNativeWebviewOverlay } from '@/hooks/use-native-webview-overlay'
 
 export type CommandPaletteAction = 'focus-sftp' | 'focus-settings' | 'focus-interactive' | 'focus-vaults-dashboard'
 /** Actions offered for the best-matching host. */
@@ -60,6 +61,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 
 export function CommandPalette({ open, onClose, hosts, historyEntries, onSelectHost, onAction, onHostAction, onToggleTheme }: CommandPaletteProps) {
   const { t } = useT()
+  useNativeWebviewOverlay(open)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)

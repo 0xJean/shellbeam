@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { useNativeWebviewOverlay } from '@/hooks/use-native-webview-overlay'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 
@@ -13,6 +14,7 @@ interface DialogProps {
 
 export function Dialog({ open, onOpenChange, children, className, labelledBy, describedBy }: DialogProps) {
   const ref = React.useRef<HTMLDialogElement>(null)
+  useNativeWebviewOverlay(open)
 
   React.useEffect(() => {
     const el = ref.current

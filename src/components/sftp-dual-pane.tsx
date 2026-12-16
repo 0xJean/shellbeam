@@ -575,10 +575,15 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
 
   return (
     // On a short phone screen the list keeps a usable height and the whole page scrolls instead.
-    <div ref={containerRef} className={cn('flex h-full min-h-0 flex-col gap-3 p-4 text-[var(--workspace-text)]', isCompact && 'overflow-y-auto', className)}>
+    <div ref={containerRef} className={cn('flex h-full min-h-0 flex-col gap-3 p-4 text-[var(--workspace-text)]', !isCompact && 'sftp-browser', isCompact && 'overflow-y-auto', className)}>
       <header className={cn('flex shrink-0 flex-wrap items-center gap-2.5', !isCompact && 'items-start gap-3')}>
         <div className={cn('min-w-0', isCompact ? 'shrink-0' : 'flex-1 basis-60')}>
-          <h1 className="text-[22px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('sftp.title')}</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-[22px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('sftp.title')}</h1>
+            {!isCompact && remoteConnected && <span className="inline-flex items-center gap-1.5 text-xs text-[var(--workspace-text-muted)]">
+              <span className="size-1.5 rounded-full bg-[color:var(--workspace-status-good)]" />{t('workspace.desktop.connected')}
+            </span>}
+          </div>
           {!isCompact && <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{c.subtitle}</p>}
         </div>
         <div className={cn('flex items-center gap-2', isCompact ? 'min-w-0 flex-1' : 'flex-wrap')}>
@@ -706,7 +711,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
             </div>}
           </div>
         ) : (
-          <div ref={splitContainerRef} className="flex h-full min-h-0">
+          <div ref={splitContainerRef} className="sftp-columns flex h-full min-h-0">
             <div style={{ flexBasis: `calc(${splitResize.size}% - 22px)` }} className="flex min-h-0 min-w-0 shrink-0 grow-0 flex-col">
               {localPaneEl}
             </div>

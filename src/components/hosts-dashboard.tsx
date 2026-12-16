@@ -1,3 +1,4 @@
+import { WelcomeIllustration } from './welcome-illustration'
 import { monitoringAlertTitle } from '@/lib/monitoring-presentation'
 import { hasSshConnection } from '@/lib/hosts'
 import { HostMetadataSyncNotice } from './host-metadata-sync-panel'
@@ -50,7 +51,7 @@ import { loadNotificationPolicy } from '@/lib/notification-policy'
 import { MAX_BATCH_HOSTS, runBatchDockerOperation, runBatchOperation, runBatchServiceOperation, type BatchOperationResult } from '@/lib/multi-host-operations'
 import { runWorkspaceRemoteCommand } from '@/lib/workspace-remote'
 import { DEFAULT_KOMARI_SYNC_TTL_MS, isKomariSyncFresh, reconcileKomariProbeAlerts, syncKomariIntegration } from '@/lib/komari-sync'
-import { Activity, ArrowDownAZ, ArrowUpZA, CalendarArrowDown, Bell, CalendarArrowUp, CalendarClock, ChevronDown, Cpu, FileDown, HardDrive, LayoutGrid, List, Lock, MemoryStick, Plus, RefreshCw, Search, Server, SlidersHorizontal, Tag, Unlock, X } from 'lucide-react'
+import { Activity, ArrowDownAZ, ArrowUpZA, CalendarArrowDown, Bell, CalendarArrowUp, CalendarClock, ChevronDown, Cpu, FileDown, HardDrive, LayoutGrid, List, Lock, MemoryStick, Plus, RefreshCw, Search, SlidersHorizontal, Tag, Unlock, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SshImportDialog } from './ssh-import-dialog'
 import { KomariAlertsDashboardPanel } from './komari-alerts-dashboard-panel'
@@ -1184,14 +1185,14 @@ export function HostsDashboard({
   return (
     <div ref={rootRef} className="flex min-w-0 w-full flex-col text-[var(--workspace-text)]">
       <HostMetadataSyncNotice vaultId={activeVaultId} unlocked={!!vaultUnlocked} hosts={hosts} onEdit={setEditingHost} />
-      <div data-testid="hosts-header" className="space-y-4 pb-4">
-        <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-          <div className="min-w-0 md:flex-1">
+      <div data-testid="hosts-header" className="hosts-header">
+        <div className="console-heading">
+          <div className="console-title">
             <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('nav.hosts')}</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-[var(--workspace-text-muted)]">
-              <span>{t('hosts.headerSummary', { total: hosts.length, online: statusCounts.online })}</span>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[var(--workspace-text-muted)]">
+              <span className="sr-only">{t('hosts.headerSummary', { total: hosts.length, online: statusCounts.online })}</span>
               {filteredHosts.length !== hosts.length && <span>· {t('hosts.headerVisible', { count: filteredHosts.length })}</span>}
-              {(hasOperations || hostOpsRefreshError) && <><span aria-hidden="true">·</span><HostOpsRefreshIndicator
+              {(hasOperations || hostOpsRefreshError) && <><HostOpsRefreshIndicator
                 status={hostOpsRefreshStatus}
                 lastRefreshedAt={hostOpsLastRefreshedAt}
                 error={hostOpsRefreshError}
@@ -1229,7 +1230,7 @@ export function HostsDashboard({
         onOpenAlerts={vaultUnlocked ? () => setPresentation(current => ({ ...current, alerts: true })) : undefined} />
       <HostsRegionStrip buckets={regionBuckets} selected={regionFilter} onSelect={setRegionFilter} />
       {vaultUnlocked && showMonitoring && <ProbeCoverageBanner hosts={hosts.filter(host => !host.vaultId || host.vaultId === activeVaultId)} osOf={host => (hostOpsViews[host.id]?.resource ?? sharedStates[hostKey(host)]?.inventory?.resource)?.os} />}
-        <div data-testid="hosts-toolbar" className="flex flex-wrap items-center gap-2">
+        <div data-testid="hosts-toolbar" className="host-tools flex flex-wrap items-center gap-2">
           <div className="w-full sm:w-72">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--workspace-text-subtle)]" />
@@ -1446,9 +1447,7 @@ export function HostsDashboard({
               </div>
             ) : filteredHosts.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center">
-                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--workspace-surface-700)]">
-                  <Server className="h-8 w-8 text-[var(--workspace-text-subtle)]" />
-                </div>
+                <div className="host-empty-art"><WelcomeIllustration hosts /></div>
                 <p className="text-sm font-medium text-[var(--workspace-text-strong)]">
                   {effectiveSearch.trim() || groupFilter !== 'All' ? t('hosts.noMatch') : t('hosts.noHosts')}
                 </p>
@@ -1529,7 +1528,7 @@ export function HostsDashboard({
                   </div>
                 </div>}
                 <HostListScrollArea monitoring={showMonitoring} resources={showResources}>
-                    <div data-testid="host-list-header" data-monitoring={showMonitoring} className={cn("hidden border-b border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-800)]/60 px-4 py-2.5 text-xs font-medium text-[var(--workspace-text-subtle)] xl:grid xl:items-center", showMonitoring ? HOST_LIST_COLUMNS : showResources ? HOST_RESOURCE_COLUMNS : HOST_CONNECTION_COLUMNS)}>
+                    <div data-testid="host-list-header" data-monitoring={showMonitoring} className={cn("host-table-head hidden border-b border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-800)]/60 px-4 py-2.5 text-xs font-medium text-[var(--workspace-text-subtle)] md:grid md:items-center", showMonitoring ? HOST_LIST_COLUMNS : showResources ? HOST_RESOURCE_COLUMNS : HOST_CONNECTION_COLUMNS)}>
                       <span>{currentPresentation.batch ? <input type="checkbox" data-testid="host-select-all" aria-label={presentationCopy.selectAll} disabled={batchBusy || !batchEligible.length}
                         checked={batchEligible.length > 0 && selectedBatchIds.length === Math.min(batchEligible.length, MAX_BATCH_HOSTS)}
                         onChange={event => { const all = event.target.checked; setPresentation(current => current.owner !== presentationOwner || batchBusy ? current : { ...current, selected: all ? batchEligible.slice(0, MAX_BATCH_HOSTS).map(host => host.id) : [] }) }} /> : t('hosts.columnIndex')}</span>

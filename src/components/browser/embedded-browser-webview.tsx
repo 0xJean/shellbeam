@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react'
+import { useNativeWebviewCovered } from '@/hooks/use-native-webview-overlay'
 import {
   closeBrowserWindow,
   hideBrowserWebview,
@@ -144,7 +145,9 @@ async function ensureLeaseOpen(browserId: string, sessionId: string, proxyUrl?: 
   await lease.openPromise
 }
 
-export function EmbeddedBrowserWebview({ browserId, sessionId, visible, source, sourceRevision, proxyUrl, onError }: EmbeddedBrowserWebviewProps) {
+export function EmbeddedBrowserWebview({ browserId, sessionId, visible: requestedVisible, source, sourceRevision, proxyUrl, onError }: EmbeddedBrowserWebviewProps) {
+  const covered = useNativeWebviewCovered()
+  const visible = requestedVisible && !covered
   const containerRef = useRef<HTMLDivElement>(null)
   const createdRef = useRef(false)
   const shownRef = useRef(false)

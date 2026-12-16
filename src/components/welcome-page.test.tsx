@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WelcomePage } from './welcome-page'
 import { useWelcomePage } from '@/hooks/use-welcome-page'
+import { I18nProvider } from '@/lib/i18n'
 import { offerVaultSetup } from '@/lib/vault-setup-handoff'
 import { parseSshConfig } from '@/lib/hosts'
 import { updateVault } from '@/lib/vaults'
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     activeVaultId: 'personal',
     refreshVaults: vi.fn(async () => {}),
   },
-  app: { setPcSidebarNav: vi.fn() },
+  app: { setPcSidebarNav: vi.fn(), theme: 'light', toggleTheme: vi.fn() },
   hosts: { setPcOpenAddHost: vi.fn(), refreshHosts: vi.fn(async () => {}) },
 }))
 
@@ -43,7 +44,7 @@ beforeEach(() => {
   mocks.vault.vaultStatusState = { initialized: false, unlocked: false, secretCount: 0 }
   vi.mocked(parseSshConfig).mockResolvedValue(SSH_ENTRIES)
 })
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function fillVaultForm(password = 'Str0ng!Passw0rd') {
   fireEvent.change(screen.getByTestId('welcome-master-password'), { target: { value: password } })
@@ -52,12 +53,33 @@ function fillVaultForm(password = 'Str0ng!Passw0rd') {
 }
 
 describe('welcome onboarding', () => {
+  it('keeps mobile intro navigation separate from vault creation and retains a draft', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('879px'), media: query, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+    }))
+    const dismiss = vi.fn()
+    render(<WelcomePage onDismiss={dismiss} onOpenGuide={vi.fn()} />)
+    expect(screen.getByTestId('welcome-vault-form')).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Close the safe' }))
+    expect(screen.getByRole('button', { name: 'Open the safe' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Create a vault' }))
+    const name = screen.getByLabelText('Vault name')
+    fireEvent.change(name, { target: { value: 'My devices' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to welcome' }))
+    expect(name).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Create a vault' }))
+    expect(name).toHaveValue('My devices')
+    expect(dismiss).not.toHaveBeenCalled()
+  })
   it('offers the tutorial, skip, monitoring, and MCP without initiating any action', () => {
     const onDismiss = vi.fn()
     const onOpenGuide = vi.fn()
     render(<WelcomePage onDismiss={onDismiss} onOpenGuide={onOpenGuide} />)
-    expect(screen.getByText('Native server monitoring')).toBeInTheDocument()
-    expect(screen.getByText('Agent access (MCP)')).toBeInTheDocument()
+    expect(screen.getByText('Native server monitoring')).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Explore features' }))
+    expect(screen.getByText('Native server monitoring')).toBeVisible()
+    expect(screen.getByText('Agent access (MCP)')).toBeVisible()
     expect(onDismiss).not.toHaveBeenCalled()
     expect(onOpenGuide).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Start the guided tour' }))
@@ -65,6 +87,21 @@ describe('welcome onboarding', () => {
     expect(onDismiss).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Go straight to the app' }))
     expect(onDismiss).toHaveBeenCalledOnce()
+  })
+  it('keeps form values when switching language and toggles each password separately', () => {
+    render(<I18nProvider><WelcomePage onDismiss={vi.fn()} onOpenGuide={vi.fn()} /></I18nProvider>)
+    const password = screen.getByTestId('welcome-master-password')
+    expect(password).toHaveAttribute('placeholder', 'At least 8 characters')
+    fillVaultForm()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show password' })[0])
+    expect(password).toHaveAttribute('type', 'text')
+    expect(screen.getByTestId('welcome-confirm-password')).toHaveAttribute('type', 'password')
+    fireEvent.click(screen.getByRole('button', { name: /Toggle dark/ }))
+    expect(mocks.app.toggleTheme).toHaveBeenCalledOnce()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), { target: { value: 'zh-CN' } })
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('创建保管库')
+    expect(screen.getByText('两次输入一致')).toBeVisible()
+    expect(screen.getByRole('checkbox')).toBeChecked()
   })
   it('creates the vault through the gate handler and moves on to adding hosts', async () => {
     const submit = vi.fn(async () => {})
@@ -113,6 +150,28 @@ describe('welcome onboarding', () => {
     expect(mocks.vault.refreshVaults).toHaveBeenCalled()
     act(release)
   })
+  it('waits for a pending rename before leaving the vault form and reports any failure', async () => {
+    let rejectRename!: (error: Error) => void
+    vi.mocked(updateVault).mockImplementationOnce(() => new Promise((_, reject) => { rejectRename = reject }))
+    const release = offerVaultSetup(vi.fn(async () => {}))
+    const page = <WelcomePage onDismiss={vi.fn()} onOpenGuide={vi.fn()} />
+    const { rerender } = render(page)
+    try {
+      fireEvent.change(screen.getByDisplayValue('Personal'), { target: { value: 'Work' } })
+      fillVaultForm()
+      fireEvent.click(screen.getByTestId('welcome-create-vault'))
+      await waitFor(() => expect(updateVault).toHaveBeenCalledOnce())
+      mocks.vault.vaultStatusState = { initialized: true, unlocked: true, secretCount: 0 }
+      rerender(<WelcomePage onDismiss={vi.fn()} onOpenGuide={vi.fn()} />)
+      expect(screen.getByTestId('welcome-enter')).toBeDisabled()
+      expect(parseSshConfig).not.toHaveBeenCalled()
+      rejectRename(new Error('name taken'))
+      expect(await screen.findByRole('alert')).toHaveTextContent('name taken')
+      expect(await screen.findByText('prod-web-01')).toBeVisible()
+    } finally {
+      release()
+    }
+  })
   it('starts at host setup for an existing vault and opens the existing add-host and import flows', async () => {
     mocks.vault.vaultStatusState = { initialized: true, unlocked: true, secretCount: 2 }
     const onDismiss = vi.fn()
@@ -133,7 +192,36 @@ describe('welcome onboarding', () => {
     vi.mocked(parseSshConfig).mockResolvedValue([])
     render(<WelcomePage onDismiss={vi.fn()} onOpenGuide={vi.fn()} />)
     await waitFor(() => expect(screen.getByText('No hosts found in ~/.ssh/config')).toBeInTheDocument())
-    expect(screen.getByRole('radio', { name: /Add manually/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: /Add manually/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Import SSH config/ })).toBeDisabled()
+    expect(screen.queryByText('Recommended')).not.toBeInTheDocument()
+  })
+  it('keeps the chosen source when going back to a ready vault and continuing to sync', async () => {
+    mocks.vault.vaultStatusState = { initialized: true, unlocked: true, secretCount: 0 }
+    const onDismiss = vi.fn()
+    render(<WelcomePage onDismiss={onDismiss} onOpenGuide={vi.fn()} />)
+    await screen.findByText('prod-web-01')
+    fireEvent.click(screen.getByRole('radio', { name: /Sync from another device/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Vault is ready')
+    expect(screen.getByText('Vault')).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByTestId('welcome-master-password')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Recommended')
+    expect(screen.queryByText('prod-web-01')).not.toBeInTheDocument()
+    expect(screen.getByText('Hosts')).toHaveAttribute('aria-current', 'step')
+    expect(screen.getByRole('radio', { name: /Sync from another device/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Open sync' }))
+    expect(mocks.app.setPcSidebarNav).toHaveBeenCalledWith('sync')
+    expect(onDismiss).toHaveBeenCalledOnce()
+  })
+  it('only recommends import for eligible hosts and uses singular copy for one host', async () => {
+    mocks.vault.vaultStatusState = { initialized: true, unlocked: true, secretCount: 0 }
+    vi.mocked(parseSshConfig).mockResolvedValue([SSH_ENTRIES[0], { ...SSH_ENTRIES[1], hostName: 'github.com' }])
+    render(<WelcomePage onDismiss={vi.fn()} onOpenGuide={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: 'Import 1 host' })).toBeEnabled()
+    expect(screen.getByText('Recommended')).toBeVisible()
+    expect(screen.queryByText('db-master')).not.toBeInTheDocument()
   })
   it('shows on first launch and respects existing welcomeSeen on later launches', () => {
     const first = renderHook(useWelcomePage)

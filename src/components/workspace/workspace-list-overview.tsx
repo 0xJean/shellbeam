@@ -1,3 +1,4 @@
+import { WelcomeIllustration } from '../welcome-illustration'
 import type { HostProfile } from '@/lib/hosts'
 import type { WorkspaceAppId } from '@/lib/workspace'
 import type { HostNetworkDisplay } from '@/hooks/use-host-network-metadata'
@@ -6,7 +7,7 @@ import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { workspaceOverviewCopy } from '@/lib/locales/workspace-extras'
 import { useWorkspaceProviderState } from '@/lib/workspace-provider-state'
-import { FolderOpen, RotateCw, SquareTerminal } from 'lucide-react'
+import { ChevronRight, Container, Files, FolderOpen, RotateCw, ScrollText, SquareTerminal } from 'lucide-react'
 import { Button } from '../ui/button'
 import { HostMetadataLine } from '../host-display-meta'
 import { HostProbeBadge } from '../probe-install-entry'
@@ -66,7 +67,13 @@ interface WorkspaceListOverviewProps {
   onSelectApp: (app: WorkspaceAppId) => void
 }
 
-/** v3 workspace overview: header, live metrics, history and sources, then services, probe and suggestions. */
+const quickActions = [
+  ['fileTransfer', FolderOpen],
+  ['docker', Container],
+  ['logs', ScrollText],
+  ['fileSystem', Files],
+] as const
+
 export function WorkspaceListOverview({ activeVaultId, hostName, hostAddress, host, hosts, network, inventory, resolveAuthSecret, onSelectApp }: WorkspaceListOverviewProps) {
   const { t, locale } = useT()
   const copy = workspaceOverviewCopy[locale]
@@ -74,7 +81,8 @@ export function WorkspaceListOverview({ activeVaultId, hostName, hostAddress, ho
   const tag = host?.tags.find((value) => value.trim())
   return (
     <div data-testid="workspace-list-overview" className="mx-auto flex max-w-[1400px] flex-col gap-3.5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="workspace-banner sb-card">
+        <WelcomeIllustration hosts />
         <div className="min-w-0">
           <h2 className="flex min-w-0 items-center gap-2.5 text-xl font-semibold tracking-tight text-[var(--workspace-text-strong)]">
             <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full', healthDotClass(provider.view?.health.state))} aria-hidden="true" />
@@ -99,12 +107,20 @@ export function WorkspaceListOverview({ activeVaultId, hostName, hostAddress, ho
 
       <WorkspaceStatusCards activeVaultId={activeVaultId} hostAddress={hostAddress} selectedHostId={host?.id ?? null} hosts={hosts} resolveAuthSecret={resolveAuthSecret} showProviderSummary={false} showAgent={false} />
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] gap-3.5">
+      <div className="workspace-insights">
         {activeVaultId && host ? <ProviderHistoryPanel vaultId={activeVaultId} hostId={host.id} className="min-h-[300px]" /> : null}
-        <WorkspaceDataSourcesCard state={provider} className="min-h-[300px]" />
+        <section className="sb-card flex flex-col gap-1 p-4">
+          <h3 className="mb-2 text-[15px] font-semibold text-[var(--workspace-text-strong)]">{locale === 'zh-CN' ? '常用操作' : 'Quick actions'}</h3>
+          {quickActions.map(([app, Icon]) => (
+            <button type="button" className="workspace-quick-action" key={app} onClick={() => onSelectApp(app)}>
+              <Icon size={16} /><span className="flex-1 text-left">{t(`workspace.app.${app}`)}</span><ChevronRight size={15} />
+            </button>
+          ))}
+        </section>
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.5rem),1fr))] gap-3.5">
+        <WorkspaceDataSourcesCard state={provider} className="min-h-[220px]" />
         <ServicesCard inventory={inventory} onOpenServices={() => onSelectApp('services')} className="max-h-[300px] min-h-[220px]" />
         <WorkspaceProbeCard variant="card" host={host} className="min-h-[220px]" />
         <WorkspaceRecommendationsPanel host={host} hosts={hosts} vaultId={activeVaultId} onSelectApp={onSelectApp} className="flex max-h-[300px] min-h-[220px] flex-col" />

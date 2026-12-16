@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -467,7 +468,7 @@ export function KeychainTab({
 
       <div className="flex flex-col gap-3 px-4 pb-4 pt-5 sm:flex-row sm:px-6 sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('keychain.title')}</h2>
+          <h2 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="keys" />{t('keychain.title')}</h2>
           <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{fill(copy.summary, { n: vaultKeys.length })}</p>
         </div>
         <div data-tour="keychain-actions" className="flex shrink-0 items-center gap-2">

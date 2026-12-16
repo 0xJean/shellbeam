@@ -1,0 +1,252 @@
+.tab-ai {
+  font-weight: 600;
+  border-radius: 9px;
+  min-height: 31px;
+}
+.tab-ai[aria-pressed='true'] {
+  color: var(--workspace-accent-text);
+  background: var(--workspace-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--workspace-border-soft);
+}
+.ai-context-host {
+  font:
+    11px ui-monospace,
+    monospace;
+  color: var(--workspace-accent-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+  background: var(--workspace-accent-subtle);
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+.ai-config {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--workspace-text-muted);
+  border-radius: 6px;
+}
+.ai-config:hover {
+  color: var(--workspace-text-strong);
+  background: var(--workspace-surface-800);
+}
+.ai-start > p:first-child {
+  font-size: 20px;
+  letter-spacing: -0.03em;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.ai-start > p:nth-child(2) {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.ai-start details summary {
+  cursor: pointer;
+  margin-bottom: 0;
+  font-size: 12px;
+}
+.ai-start details summary::-webkit-details-marker {
+  display: none;
+}
+.ai-start details summary svg:last-child {
+  margin-left: auto;
+  color: var(--workspace-text-muted);
+}
+.ai-start details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.ai-start details dl {
+  border-top: 1px solid var(--workspace-border-soft);
+  margin-top: 9px;
+  padding-top: 9px;
+}
+.ai-start .ai-suggestions > p {
+  font-weight: 550;
+  color: var(--workspace-text-muted);
+}
+.ai-start .ai-suggestions button:hover {
+  background: var(--workspace-accent-subtle);
+  border-color: var(--workspace-accent-text);
+}
+.ai-panel header {
+  height: 44px;
+}
+@media (max-height: 790px) {
+  .ai-start > div,
+  .ai-start > details {
+    margin-top: 8px;
+  }
+  .ai-start .ai-suggestions button {
+    padding-block: 6px;
+  }
+}
+.ai-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.ai-picks p {
+  width: 100%;
+  font-size: 12px;
+  color: var(--workspace-text-muted);
+  margin-bottom: 2px;
+}
+.ai-picks button {
+  background-color: var(--workspace-surface-900);
+  border: 1px solid var(--workspace-border-soft);
+  font-size: 13px;
+  padding: 10px 11px;
+  line-height: 1.3;
+  border-radius: 10px;
+  color: var(--workspace-text-strong);
+}
+.ai-picks button:active {
+  background-color: var(--workspace-accent-subtle);
+}
+@media (max-width: 400px) {
+  .ai-picks button {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+}
+.tab-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--workspace-text-muted);
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+}
+.tab-quick kbd {
+  color: var(--workspace-text-subtle);
+  border: 1px solid var(--workspace-border-soft);
+  border-radius: 4px;
+  font-size: 10px;
+  padding: 0px 4px;
+}
+.tab-quick:hover {
+  color: var(--workspace-text-strong);
+  background: var(--workspace-surface-800);
+}
+@media (max-width: 1120px) {
+  .tab-quick {
+    display: none;
+  }
+}
+.host-empty-art {
+  width: min(96%, 280px, 36vh);
+  margin: 0 auto 12px;
+}
+.host-empty-art .welcome-art {
+  display: block;
+  position: static;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  filter: drop-shadow(0 12px 14px var(--workspace-accent-subtle));
+}
+.host-empty-art.mobile {
+  width: min(95%, 215px, 27vh);
+}
+.module-art {
+  --ac: var(--workspace-primary-500);
+  --core: color-mix(in srgb, var(--ac) 77%, #091322);
+  --shade: color-mix(in srgb, var(--ac) 32%, #050a18);
+  --lit: color-mix(in srgb, var(--ac) 83%, white);
+  --shine: color-mix(in srgb, var(--ac) 32%, white);
+  display: none;
+}
+.bg-workspace-content {
+  --head-art: 84px;
+  --head-space: 92px;
+  --head-min: 70px;
+  --head-size: 25px;
+  --caption-size: 12px;
+}
+.bg-workspace-content :is(div, header):has(> :is(h1, h2) > .module-art) {
+  position: relative;
+  min-height: var(--head-min);
+  padding-inline-start: var(--head-space);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+}
+.bg-workspace-content :is(div, header):has(> div > :is(h1, h2) > .module-art) {
+  align-items: center;
+}
+.bg-workspace-content :is(h1, h2):has(> .module-art) {
+  font-size: var(--head-size);
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.3;
+}
+.bg-workspace-content :is(h1, h2):has(> .module-art) + p {
+  font-size: var(--caption-size);
+  text-wrap: pretty;
+  color: var(--workspace-text-muted);
+  line-height: 1.6;
+}
+.bg-workspace-content :is(h1, h2):has(> .module-art) > svg:not(.module-art) {
+  display: none;
+}
+.bg-workspace-content .module-art {
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: -4px;
+  width: var(--head-art);
+  height: auto;
+  transform: translateY(-50%);
+  filter: drop-shadow(0 4px 6px color-mix(in srgb, var(--ac) 13%, transparent));
+  pointer-events: none;
+}
+.bg-workspace-content .sb-card {
+  border-radius: var(--sb-r-xl);
+}
+.bg-workspace-content [aria-controls='settings-category-content'] {
+  padding: 11px;
+  gap: 10px;
+}
+.bg-workspace-content [aria-controls='settings-category-content'][aria-pressed='true'] {
+  background: var(--workspace-accent-subtle);
+  color: var(--workspace-accent-text);
+}
+@media (min-width: 1024px) {
+  .bg-workspace-content div:has(> [aria-controls='settings-category-content']) {
+    background: var(--workspace-surface-900);
+    padding: 8px;
+    box-shadow: var(--sb-card-shadow);
+    border: var(--sb-card-border);
+    border-radius: var(--sb-r-xl);
+  }
+}
+@media (max-width: 1210px) {
+  .bg-workspace-content {
+    --head-art: 65px;
+    --head-space: 69px;
+    --head-min: 58px;
+    --head-size: 22px;
+  }
+}
+@media (max-width: 767px) {
+  .bg-workspace-content {
+    --head-art: 59px;
+    --head-space: 62px;
+    --head-min: 51px;
+    --head-size: 21px;
+    --caption-size: 11.5px;
+  }
+  .bg-workspace-content :is(div, header):has(> div > :is(h1, h2) > .module-art) {
+    align-items: stretch;
+  }
+}

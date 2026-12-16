@@ -79,14 +79,17 @@ export function NetworkOpsPanel({ host, vaultId, resolveAuthSecret, onOpenServic
   const blocked = snapshot?.status === 'unsupported' ? <p className="sb-card border-dashed p-4 text-sm text-[var(--workspace-text-muted)]">{t('workspace.network.unsupported')}</p> : snapshot?.status === 'unknown' ? <p role="alert" className="rounded-xl border border-[color:var(--workspace-status-warn-border)] bg-[var(--workspace-status-warn-bg)] p-4 text-sm text-[color:var(--workspace-status-warn-text)]">{t('workspace.network.unknown')}</p> : null
   const tabs: Array<[NetworkTab, string]> = [['ports', c.tabPorts], ['iface', c.tabIface], ['health', c.tabHealth]]
   return <div data-testid="network-ops-panel" data-host-id={host.id} className="space-y-4">
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div><h2 className="text-xl font-semibold text-[var(--workspace-text-strong)]">{t('workspace.network.title')}</h2><p className="mt-1 text-xs text-[var(--workspace-text-muted)]">{c.netSubtitle}</p></div>
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <h2 className="mr-1.5 text-xl font-semibold text-[var(--workspace-text-strong)]">{t('workspace.network.title')}</h2>
           <span className={neutralChip} title={`${t('workspace.network.transport')}: ${transport}`}>{transport === 'proxy-jump' ? c.proxyJump : c.direct}</span>
           {snapshot && <span className={neutralChip} title={t('workspace.network.sampledAt')}>{fill(c.sampled, { time: new Date(snapshot.sampledAt).toLocaleTimeString() })}</span>}
           <span role="status" className={statusTone}>{loading ? t('workspace.network.loading') : t(`workspace.network.status.${status}`)}</span>
         </div>
+        <p className="mt-1 text-xs text-[var(--workspace-text-muted)]">{c.netSubtitle}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         {onOpenServices && <Button size="sm" variant="ghost" onClick={onOpenServices}><Boxes className="mr-1 h-4 w-4" />{t('workspace.network.openServices')}</Button>}
         {onOpenLogs && <Button size="sm" variant="ghost" onClick={() => onOpenLogs()}><ScrollText className="mr-1 h-4 w-4" />{t('workspace.network.openLogs')}</Button>}
         {onOpenTerminal && <Button size="sm" variant="outline" onClick={() => onOpenTerminal('ss -lntup; ip address show; ip route show')}><SquareTerminal className="mr-1 h-4 w-4" />{t('workspace.network.openTerminal')}</Button>}

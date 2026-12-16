@@ -21,6 +21,19 @@ beforeEach(() => {
   })
 })
 describe('LocalAlertRulesPanel', () => {
+  it('reveals the dependent rule fields when the metric changes and keeps selector focus', async () => {
+    render(<I18nProvider><LocalAlertRulesPanel activeVaultId="vault" hostId={host.id} host={host} /></I18nProvider>)
+    const metric = screen.getByLabelText('Metric')
+    const fields = metric.closest('label')!.parentElement!
+    fields.scrollIntoView = vi.fn()
+    metric.focus()
+    fireEvent.change(metric, { target: { value: 'service' } })
+    await waitFor(() => expect(fields.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' }))
+    expect(fields).toContainElement(screen.getByLabelText('Service unit'))
+    expect(fields).toContainElement(screen.getByRole('button', { name: 'Add alert rule' }))
+    expect(metric).toHaveFocus()
+  })
+
   it('exposes only this Vault evaluation sampling time and never freshens an unknown observation', () => {
     render(<I18nProvider><LocalAlertRulesPanel activeVaultId="vault" hostId={host.id} host={host} /></I18nProvider>)
     fireEvent.change(screen.getByLabelText('Metric'), { target: { value: 'service' } })

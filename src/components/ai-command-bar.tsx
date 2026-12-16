@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { AlertCircle, ArrowUp, FastForward, HelpCircle, History, Lightbulb, Paperclip, Plus, ShieldCheck, Trash2, TriangleAlert, Zap, Server, Check, ChevronDown, Copy, CornerDownLeft, Eraser, Loader2, MessageSquareText, MoreHorizontal, Pencil, Play, Radar, RefreshCw, RotateCcw, Sparkles, Square, SquareTerminal, X } from 'lucide-react'
+import { openSettingsCategory } from '@/lib/settings-request'
+import { Settings2, AlertCircle, ArrowUp, FastForward, HelpCircle, History, Lightbulb, Paperclip, Plus, ShieldCheck, Trash2, TriangleAlert, Zap, Server, Check, ChevronDown, Copy, CornerDownLeft, Eraser, Loader2, MessageSquareText, MoreHorizontal, Pencil, Play, Radar, RefreshCw, RotateCcw, Sparkles, Square, SquareTerminal, X } from 'lucide-react'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { companionPublishAiState, companionRemoveAiState, isTauriRuntime, type CompanionAiActionEvent, type RemoteAiMessage } from '@/lib/companion'
 import { isMobileDevice } from '@/lib/mobile-back'
@@ -262,14 +263,15 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
   }, [visible, asSheet, focusToken])
 
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    if (scrollRef.current) scrollRef.current.scrollTop = turns.length || isStreaming ? scrollRef.current.scrollHeight : 0
   }, [turns, streamingContent, isStreaming])
 
-  // Opening the panel shows the latest of the conversation, not the top of it. Parts of the panel
+  const hasConversation = turns.length > 0 || isStreaming
+  // Follow new messages, but let the user read the welcome screen from the top. Parts of the panel
   // render after it opens, so keep following the bottom until the user scrolls away from it.
   useEffect(() => {
     const scroller = scrollRef.current
-    if (!visible || !scroller) return
+    if (!visible || !scroller || !hasConversation) return
     let following = true
     const follow = () => { if (following) scroller.scrollTop = scroller.scrollHeight }
     const onScroll = () => { following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24 }
@@ -284,7 +286,7 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
       mutations.disconnect()
       resizes?.disconnect()
     }
-  }, [visible])
+  }, [visible, hasConversation, asSheet])
 
   useEffect(() => () => { abortRef.current?.abort(); abortRef.current = null; stopCaptures() }, [stopCaptures])
 
@@ -810,10 +812,11 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
       />
       <aside data-testid="ai-assistant-panel" aria-label={copy.title}
         style={{ width: `${panelResize.size}px` }}
-        className="flex h-full shrink-0 flex-col bg-[var(--workspace-bg-950)] text-[var(--workspace-text)]">
+        className="ai-panel flex h-full shrink-0 flex-col bg-[var(--workspace-bg-950)] text-[var(--workspace-text)]">
       <header className="flex h-10 shrink-0 items-center gap-1.5 border-b border-[color:var(--workspace-border-soft)] px-3">
         <Sparkles className={cn('h-4 w-4 shrink-0 text-[var(--workspace-accent-text)]', isStreaming && 'animate-pulse')} aria-hidden="true" />
         <h2 className="shrink-0 text-[13px] font-semibold text-[var(--workspace-text-strong)]">{copy.title}</h2>
+        {contextLabel && <span className="ai-context-host" title={contextLabel}>{contextLabel}</span>}
         <span className="flex-1" />
         {remembers && (
           <AIThreadMenu
@@ -826,6 +829,8 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
             onOpenHistory={handleRefreshThreads}
           />
         )}
+        <button type="button" aria-label={copy.settingsLabel} title={copy.settingsLabel} className="ai-config"
+          onClick={() => openSettingsCategory('integrations', 'assistant')}><Settings2 size={15} /></button>
         <AIPanelMenu items={[
           { key: 'chat', label: copy.clearChat, icon: RotateCcw, disabled: turns.length === 0 && !isStreaming, onSelect: handleNewChat },
           ...(bridge?.clear ? [{ key: 'screen', label: copy.clearScreen, icon: Eraser, onSelect: bridge.clear }] : []),
@@ -839,12 +844,12 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
 
       <div ref={scrollRef} className="min-h-0 flex-1 select-text space-y-3 overflow-y-auto px-3 py-3">
         {turns.length === 0 && !isStreaming && (
-          <div className="space-y-3 px-1 pt-2">
+          <div className="ai-start space-y-3 px-1 pt-2">
             <p className="text-[13px] font-medium leading-relaxed text-[var(--workspace-text-strong)]">{copy.emptyTitle}</p>
             <p className="text-xs leading-relaxed text-[var(--workspace-text-muted)]">{copy.emptyBody}</p>
             {hostFacts && hostFacts.length > 0 && (
-              <div data-testid="ai-host-facts" className="rounded-lg border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] px-3 py-2.5">
-                <p className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--workspace-text-strong)]"><Server className="h-3.5 w-3.5 text-[var(--workspace-accent-text)]" aria-hidden="true" />{copy.knownTitle}</p>
+              <details data-testid="ai-host-facts" className="rounded-lg border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] px-3 py-2.5">
+                <summary className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--workspace-text-strong)]"><Server className="h-3.5 w-3.5 text-[var(--workspace-accent-text)]" aria-hidden="true" />{copy.knownTitle}<ChevronDown size={14} /></summary>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11.5px]">
                   {hostFacts.map((fact) => (
                     <div key={fact.key} className="contents">
@@ -854,7 +859,7 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
                   ))}
                 </dl>
                 {!hostFacts.some((fact) => fact.key === 'os') && <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--workspace-text-subtle)]">{copy.knownHint}</p>}
-              </div>
+              </details>
             )}
             {probe && !probeTipDismissed && (
               <div data-testid="ai-probe-offer" className="rounded-lg border border-dashed border-primary/50 bg-primary/5 px-3 py-2.5">
@@ -872,7 +877,7 @@ export function AICommandBar({ sessionId, onExecuteCommand, getTerminalContext, 
               const group = suggestions.filter((item) => item.smart === smart)
               if (group.length === 0) return null
               return (
-                <div key={String(smart)} data-testid={smart ? 'ai-smart-suggestions' : 'ai-examples'} className="flex flex-col gap-1.5 pt-1">
+                <div key={String(smart)} data-testid={smart ? 'ai-smart-suggestions' : 'ai-examples'} className="ai-suggestions flex flex-col gap-1.5 pt-1">
                   <p className="px-0.5 text-[11px] font-medium text-[var(--workspace-text-subtle)]">{smart ? copy.suggestedFor : copy.examplesTitle}</p>
                   {group.map(({ text }) => {
                     const Icon = smart ? Sparkles : MessageSquareText

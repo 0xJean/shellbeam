@@ -11,7 +11,7 @@ import { appUpdateCopy, mobileMiscV3Copy } from '@/lib/locales/app-extras'
 import { fill } from '@/lib/locales/probe-install'
 import { settingsNavigationCopy } from '@/lib/locales/settings-navigation'
 import { useMobileBackHandler } from '@/lib/mobile-back'
-import { consumeSettingsCategoryRequest, SETTINGS_CATEGORY_REQUEST_EVENT, type SettingsCategory } from '@/lib/settings-request'
+import { pendingSettingsCategory, consumeSettingsCategoryRequest, SETTINGS_CATEGORY_REQUEST_EVENT, type SettingsCategory } from '@/lib/settings-request'
 
 type MobileSettingsPageProps = Omit<SettingsPanelProps, 'category' | 'hideNavigation'>
 
@@ -25,10 +25,11 @@ export function MobileSettingsPage(props: MobileSettingsPageProps) {
   const { vaults, activeVaultId, vaultStatusState } = useVault()
   const { hosts } = useHosts()
   const [themePreference] = useThemePreference()
-  const [category, setCategory] = useState<SettingsCategory | null>(consumeSettingsCategoryRequest)
+  const [category, setCategory] = useState<SettingsCategory | null>(pendingSettingsCategory)
   useMobileBackHandler(category !== null, () => setCategory(null))
 
   useEffect(() => {
+    consumeSettingsCategoryRequest()
     const onRequest = () => { const next = consumeSettingsCategoryRequest(); if (next) setCategory(next) }
     window.addEventListener(SETTINGS_CATEGORY_REQUEST_EVENT, onRequest)
     return () => window.removeEventListener(SETTINGS_CATEGORY_REQUEST_EVENT, onRequest)

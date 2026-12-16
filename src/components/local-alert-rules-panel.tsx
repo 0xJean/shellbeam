@@ -1,5 +1,5 @@
 import { NativeSelect } from '@/components/ui/select'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useT } from '@/lib/i18n'
@@ -13,6 +13,7 @@ export function LocalAlertRulesPanel({ activeVaultId, hostId, host }: { activeVa
   const { t } = useT()
   const [, refresh] = useState(0)
   const [metric, setMetric] = useState<LocalAlertMetric>('cpu')
+  const fields = useRef<HTMLDivElement>(null)
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
   const [threshold, setThreshold] = useState('90')
@@ -53,8 +54,17 @@ export function LocalAlertRulesPanel({ activeVaultId, hostId, host }: { activeVa
       <label><input type="checkbox" checked={rule.enabled} onChange={(e) => saveLocalAlertRules(activeVaultId, hostId, rules.map((r) => r.id === rule.id ? { ...r, enabled: e.target.checked } : r))} /> {t('localOps.enabled')}</label>
       <Button size="sm" variant="ghost" onClick={() => saveLocalAlertRules(activeVaultId, hostId, rules.filter((r) => r.id !== rule.id))}>{t('localOps.remove')}</Button>
     </div>})}
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-      <label className="text-xs">{t('localOps.metric')}<NativeSelect data-testid="local-rule-metric" aria-label={t('localOps.metric')} className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={metric} onChange={(e) => setMetric(e.target.value as LocalAlertMetric)}>{(['cpu', 'memory', 'disk', 'service'] as const).map((key) => <option key={key} value={key}>{t(`localOps.metric.${key}`)}</option>)}</NativeSelect></label>
+    <div ref={fields} className="grid scroll-my-3 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <label className="text-xs">{t('localOps.metric')}
+        <NativeSelect data-testid="local-rule-metric" aria-label={t('localOps.metric')} className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={metric}
+          onChange={(e) => {
+            setMetric(e.target.value as LocalAlertMetric)
+            // The selector can be the only visible field at the bottom of a workspace pane.
+            requestAnimationFrame(() => fields.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
+          }}>
+          {(['cpu', 'memory', 'disk', 'service'] as const).map((key) => <option key={key} value={key}>{t(`localOps.metric.${key}`)}</option>)}
+        </NativeSelect>
+      </label>
       <label className="text-xs">{t('localOps.name')}<Input data-testid="local-rule-name" aria-label={t('localOps.name')} value={name} onChange={(e) => setName(e.target.value)} /></label>
       {metric === 'service' ? <label className="text-xs">{t('localOps.service')}<Input data-testid="local-rule-service" aria-label={t('localOps.service')} value={target} placeholder="nginx.service" onChange={(e) => setTarget(e.target.value)} /></label> : <>
         <label className="text-xs">{t('localOps.threshold')}<Input aria-label={t('localOps.threshold')} type="number" min={0} max={100} value={threshold} onChange={(e) => setThreshold(e.target.value)} /></label>

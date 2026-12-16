@@ -1,3 +1,4 @@
+import { PageArtwork } from '@/components/page-artwork'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from '@/lib/i18n'
 import {
@@ -444,7 +445,7 @@ export function SyncCenterPanel({
   const header = (subtitle: string, action?: ReactNode) => (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{copy.title}</h1>
+        <h1 className="text-[26px] font-bold tracking-tight text-[var(--workspace-text-strong)]"><PageArtwork page="sync" />{copy.title}</h1>
         <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{subtitle}</p>
       </div>
       {action}

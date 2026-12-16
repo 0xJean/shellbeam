@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 const FLAG_CDN_BASE = 'https://flagcdn.com/24x18'
@@ -118,6 +118,7 @@ export function CountryFlag({ countryCode, countryName, className }: CountryFlag
     getCountryFlagCode(countryCode, countryName)
   ), [countryCode, countryName])
 
+  const [failed, setFailed] = useState<string>()
   if (!normalizedCode) return null
 
   return (
@@ -129,13 +130,16 @@ export function CountryFlag({ countryCode, countryName, className }: CountryFlag
       title={countryName ? `${countryName} (${normalizedCode.toUpperCase()})` : normalizedCode.toUpperCase()}
       aria-hidden="true"
     >
-      <img
+      {failed === normalizedCode ? (
+        <span className="text-[11px] leading-none">{String.fromCodePoint(...Array.from(normalizedCode, c => 0x1f1e6 + c.charCodeAt(0) - 97))}</span>
+      ) : <img
+        onError={() => setFailed(normalizedCode)}
         src={`${FLAG_CDN_BASE}/${normalizedCode}.png`}
         alt=""
         className="h-full w-full object-cover"
         loading="lazy"
         decoding="async"
-      />
+      />}
     </span>
   )
 }

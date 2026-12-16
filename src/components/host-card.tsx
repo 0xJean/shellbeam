@@ -168,7 +168,7 @@ function HostOpsQuickActions({ host, onOpenWorkspace, onRefresh }: { host: HostP
   return <>
     <button
       type="button"
-      data-testid="host-services-open"
+      data-testid="host-services-open" title={t('workspace.app.services')}
       aria-label={`${t('workspace.app.services')} · ${host.name}`}
       onClick={(event) => { event.stopPropagation(); onOpenWorkspace(host.id, 'services') }}
       onDoubleClick={(event) => event.stopPropagation()}
@@ -707,6 +707,8 @@ function HostOperationsCell({ host, summary, expanded, detailsId, onToggle, comp
     && (summary.komariAlerts !== undefined || summary.localAlerts !== undefined || summary.localAlertOpen !== undefined))
   const formatCount = (value: number | null | undefined) => value == null ? '—' : String(value)
   const attention = summary.komariProbe && (summary.komariProbe.komari.waitingForFirstReport || summary.komariProbe.komari.state !== 'online' || summary.komariProbe.status !== 'linked') ? summary.komariProbe : null
+  const severityLabel = summary.highestAlertSeverity ? t(`hosts.opsFilters.${summary.highestAlertSeverity}`) : t('hosts.opsFilters.unknown')
+  const localCount = localOpen > 0 ? ` · ${t('hosts.opsFilters.localAlerts')}: ${localOpen}` : ''
   const failed = summary.localAlertError || summary.localAlertPersistenceError || summary.probeAlertLifecycleError
   return <div data-testid="host-ops-summary" data-host-ops-summary data-vault-id={scopeVault} data-host-id={host.id} data-sampled-at={validHostOpsSampleTime(summary.sampledAt)} className="min-w-0 space-y-1 text-[11px] leading-relaxed text-[var(--workspace-text-muted)]">
     {!compactOnly && (summary.serviceTotal != null || summary.processTotal != null) && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -717,8 +719,8 @@ function HostOperationsCell({ host, summary, expanded, detailsId, onToggle, comp
     <div data-testid="host-ops-alert-summary" data-total={summary.alertTotal ?? undefined} data-active={summary.alertActive ?? undefined} data-open={summary.alertOpen ?? undefined} className="flex flex-wrap items-center gap-1.5">
       <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>{copy.operationsAlerts} <strong>{hasCounts ? open : '—'}</strong></span>
-      {(summary.highestAlertSeverity || localOpen > 0) && <span data-testid="host-ops-local-alerts" data-open-count={localOpen} data-severity={summary.highestAlertSeverity ?? 'unknown'} className="text-[color:var(--workspace-status-warn-text)]">
-        {summary.highestAlertSeverity ? t(`hosts.opsFilters.${summary.highestAlertSeverity}`) : t('hosts.opsFilters.unknown')}{localOpen > 0 ? ` · ${t('hosts.opsFilters.localAlerts')}: ${localOpen}` : ''}
+      {(summary.highestAlertSeverity || localOpen > 0) && <span data-testid="host-ops-local-alerts" title={severityLabel + localCount} data-open-count={localOpen} data-severity={summary.highestAlertSeverity ?? 'unknown'} className="text-[color:var(--workspace-status-warn-text)]">
+        {severityLabel}<span className={compactOnly && localOpen === open ? 'sr-only' : undefined}>{localCount}</span>
       </span>}
     </div>
     {!compactOnly && summary.provider && <div data-testid="host-ops-compact-source" className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--workspace-text-subtle)]">
@@ -969,7 +971,7 @@ function HostGroupTagsMeta({ host, t, operations, agentDeploymentCount = 0, agen
   if (!groupLabel && tags.length === 0 && agentDeploymentCount === 0 && !jumpHost) return null
 
   return (
-    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
+    <div className="host-tags mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
       {groupLabel && (
         <span
           data-host-group-pill
@@ -1073,7 +1075,7 @@ export function HostListItem({ resources, index, host, isSelected, status, resou
             : 'hover:bg-[var(--workspace-surface-800)]',
         )}
       >
-        <div data-testid="host-list-primary" role="button" tabIndex={0}
+        <div data-testid="host-list-primary" data-monitoring={monitoring} data-resources={showResources} role="button" tabIndex={0}
           onClick={() => onSelect(host.id)} onDoubleClick={() => hasSshConnection(host) ? onConnect(host.id) : onEdit(host.id)}
           onKeyDown={(event) => {
             if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
@@ -1081,8 +1083,8 @@ export function HostListItem({ resources, index, host, isSelected, status, resou
               onSelect(host.id)
             }
           }}
-          className={cn('grid min-w-0 cursor-pointer gap-4 px-4 py-3 sm:grid-cols-2 xl:items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--workspace-border-glow)]', monitoring ? HOST_LIST_COLUMNS : showResources ? HOST_RESOURCE_COLUMNS : HOST_CONNECTION_COLUMNS)}>
-        <div className={cn('font-mono text-xs tabular-nums text-[var(--workspace-text-subtle)]', !batchSelection && 'hidden xl:block')}>
+          className={cn('host-row grid min-w-0 cursor-pointer gap-4 px-4 py-3 sm:grid-cols-2 md:items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--workspace-border-glow)]', monitoring ? HOST_LIST_COLUMNS : showResources ? HOST_RESOURCE_COLUMNS : HOST_CONNECTION_COLUMNS)}>
+        <div className={cn('font-mono text-xs tabular-nums text-[var(--workspace-text-subtle)]', !batchSelection && 'hidden md:block')}>
           {batchSelection ? <input type="checkbox" aria-label={`${hostPresentationCopy[locale].selectHost} · ${host.name}`} checked={batchSelection.selected} disabled={batchSelection.disabled} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} onChange={batchSelection.onChange} /> : String(index).padStart(2, '0')}
         </div>
 
@@ -1092,18 +1094,19 @@ export function HostListItem({ resources, index, host, isSelected, status, resou
           </div>
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
-              <p className="truncate text-sm font-semibold text-[var(--workspace-text-strong)]">{host.name}</p>
+              <p title={host.name} className="truncate text-sm font-semibold text-[var(--workspace-text-strong)]">{host.name}</p>
               <HostBillingBadge host={host} />
             </div>
             <p className="mt-0.5 truncate font-mono text-[11.5px] text-[var(--workspace-text-muted)]">
               {!hasSshConnection(host) ? t('hostDirectory.monitoringOnly') : `${host.username || 'root'}@${host.address}${host.port !== 22 ? `:${host.port}` : ''}`}
               {hostConnections(host).length > 1 && <span className="ml-2">{t('hostDirectory.connectionCount', { count: hostConnections(host).length })}</span>}
             </p>
-            <HostGroupTagsMeta operations={operations} host={host} t={t} agentDeploymentCount={agentDeploymentCount} agentDeploymentStatus={agentDeploymentStatus} />
+
           </div>
         </div>
 
-        <div className="min-w-0 xl:self-center">
+        <div className="host-region min-w-0 md:self-center">
+            <HostGroupTagsMeta operations={operations} host={host} t={t} agentDeploymentCount={agentDeploymentCount} agentDeploymentStatus={agentDeploymentStatus} />
           <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--workspace-text-muted)]">
             <HostRegionMeta
               network={network}
@@ -1113,11 +1116,11 @@ export function HostListItem({ resources, index, host, isSelected, status, resou
             />
             {network?.locationStatus === 'loading' && <RefreshCw className="h-3 w-3 shrink-0 animate-spin text-[var(--workspace-text-subtle)]" />}
           </div>
-          <div className="mt-1 truncate text-[11px] text-[var(--workspace-text-subtle)]">{resource?.os || scopeLabel}</div>
+          <div className="mt-1 truncate text-[11px] text-[var(--workspace-text-subtle)]">{resource?.os && resource.os !== locationLabel ? resource.os : scopeLabel !== locationLabel ? scopeLabel : null}</div>
         </div>
 
-        <div className="min-w-0 xl:self-center">
-          <div className="truncate font-mono text-xs text-[var(--workspace-text-muted)]">{host.address || '—'}</div>
+        <div className="min-w-0 md:self-center">
+          <div title={host.address} className="truncate font-mono text-xs text-[var(--workspace-text-muted)]">{host.address || '—'}</div>
           <div className="mt-1 truncate text-[11px] text-[var(--workspace-text-subtle)]">
             {hasSshConnection(host) ? host.port !== 22 ? t('hosts.portValue', { port: host.port }) : t('hosts.defaultSshPort') : t('hostDirectory.addSsh')}
           </div>
@@ -1132,7 +1135,7 @@ export function HostListItem({ resources, index, host, isSelected, status, resou
 
         {monitoring && <HostOperationsCell host={host} summary={operations} expanded={detailsOpen} detailsId={detailsId} onToggle={() => setDetailsState({ owner: detailsOwner, expanded: !detailsOpen })} />}
 
-        <div className="flex flex-col items-start gap-2">
+        <div className="host-health flex flex-col items-start gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <HostStatusPill status={status} sc={sc} t={t} />
             <ProbeInstallEntry host={host} os={resource?.os} enabled={monitoring} onOpenDetails={operations ? () => setDetailsState({ owner: detailsOwner, expanded: true }) : undefined} />
@@ -1140,7 +1143,7 @@ export function HostListItem({ resources, index, host, isSelected, status, resou
           {!monitoring && operations && <HostOperationsCell host={host} summary={operations} expanded={detailsOpen} detailsId={detailsId} compactOnly onToggle={() => setDetailsState({ owner: detailsOwner, expanded: !detailsOpen })} />}
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:justify-end [&>button]:shrink-0">
+        <div className="host-actions flex min-w-0 flex-wrap items-center gap-1.5 md:justify-end [&>button]:shrink-0">
           <button
             type="button"
             className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-[var(--workspace-accent-subtle)] px-3 text-xs font-medium text-[var(--workspace-accent-text)] transition-colors hover:bg-[var(--workspace-primary-500)] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"

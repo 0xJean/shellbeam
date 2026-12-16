@@ -25,6 +25,7 @@ export function WorkspaceModeToggle({ mode, onChange, compact = false, hideBrows
       </button>
       <button
         type="button"
+        data-workspace-mode="workspace"
         onClick={() => onChange('workspace')}
         className={cn(
           'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',

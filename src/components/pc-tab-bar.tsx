@@ -4,11 +4,12 @@ import { useT } from '@/lib/i18n'
 import type { SessionTab } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { CompanionStatusPill, type CompanionTopBarInfo } from './companion-status-pill'
+import { openSettingsCategory } from '@/lib/settings-request'
 import { AppUpdateTopBarPill } from './app-update'
 import { isMobileDevice } from '@/lib/mobile-back'
 import { useBarLayout } from '@/lib/bar-layout'
 import { useWorkspaceInventoryStates } from '@/lib/workspace-inventory-state'
-import { Columns2, LayoutDashboard, Moon, Plus, RefreshCw, Sparkles, SquareTerminal, Sun, X } from 'lucide-react'
+import { Columns2, LayoutDashboard, Moon, Palette, Plus, RefreshCw, Search, Sparkles, SquareTerminal, Sun, X } from 'lucide-react'
 import { getHostInventoryResource, HostMetadataLine, resolveHostForDisplay } from './host-display-meta'
 
 export type { SessionTab }
@@ -42,6 +43,7 @@ interface PcSessionTabBarProps {
   onToggleSplit?: () => void
   hosts?: HostProfile[]
   /** Right-hand actions: AI assistant for the active terminal, theme toggle. */
+  onOpenSearch?: () => void
   onToggleAi?: () => void
   /** The active session's AI bar is open. */
   aiOpen?: boolean
@@ -62,6 +64,7 @@ export function PcSessionTabBar({
   onNewConnection,
   onToggleSplit,
   hosts = [],
+  onOpenSearch,
   onToggleAi,
   aiOpen = false,
   theme,
@@ -71,12 +74,13 @@ export function PcSessionTabBar({
   const { t } = useT()
   const mobileDevice = isMobileDevice()
   const { verticalBarEdge } = useBarLayout()
+  const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
   const hasVerticalBar = verticalBarEdge !== 'none'
   const inventoryStates = useWorkspaceInventoryStates()
   const networkByAddress = useHostNetworkMetadata(hosts.map((host) => host.address))
 
   return (
-    <div data-testid="pc-tab-bar" className="sticky top-0 z-50 hidden h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-[color:var(--workspace-border-soft)] bg-[var(--workspace-nav-translucent)] px-2 backdrop-blur-sm scrollbar-none md:flex">
+    <div data-testid="pc-tab-bar" className="sticky top-0 z-50 hidden h-[49px] shrink-0 items-center gap-[5px] overflow-x-auto border-b border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] pl-[15px] pr-[19px] backdrop-blur-sm scrollbar-none md:flex">
       <button
         type="button"
         data-testid="pc-dashboard" onClick={onGoToDashboard}
@@ -87,6 +91,7 @@ export function PcSessionTabBar({
         <span className="hidden sm:inline">{t('tab.dashboard')}</span>
       </button>
 
+      <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-[var(--workspace-border-soft)]" />
       {onOpenLocalTerminal && (
         <button
           type="button"
@@ -177,14 +182,24 @@ export function PcSessionTabBar({
 
       <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
         <AppUpdateTopBarPill />
+        {!hasVerticalBar && onOpenSearch && (
+          <button type="button" className="tab-quick" onClick={onOpenSearch} aria-label={t('tab.quickFind')}>
+            <Search size={14} />{t('tab.quickFind')}<kbd aria-hidden="true">{modifier}K</kbd>
+          </button>
+        )}
+        {!hasVerticalBar && (
+          <button type="button" className="tab-quick" aria-label={t('settings.appearance')} onClick={() => openSettingsCategory('general')}>
+            <Palette size={14} />{t('settings.appearance')}
+          </button>
+        )}
         {!hasVerticalBar && <CompanionStatusPill info={companionInfo} />}
         {onToggleAi && !isDashboard && activeSessionId && (
           <button type="button" data-testid="pc-tab-ai" onClick={onToggleAi} title={t('tab.aiAssistant')} aria-pressed={aiOpen}
-            className={cn('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors', aiOpen
+            className={cn('tab-ai flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors', aiOpen
               ? 'bg-[var(--workspace-nav-active-bg)] text-workspace-nav-active'
               : 'text-workspace-nav hover:bg-[var(--workspace-nav-hover-bg)] hover:text-[var(--workspace-nav-hover-text)]')}>
             <Sparkles className="h-3.5 w-3.5 text-[var(--workspace-accent-text)]" />{t('tab.aiAssistant')}
-            {!mobileDevice && <kbd className="rounded border border-[color:var(--workspace-border-soft)] px-1 font-sans text-[10px] text-[var(--workspace-text-subtle)]">⌘I</kbd>}
+            {!mobileDevice && <kbd className="rounded border border-[color:var(--workspace-border-soft)] px-1 font-sans text-[10px] text-[var(--workspace-text-subtle)]">{modifier}I</kbd>}
           </button>
         )}
         {onToggleTheme && !hasVerticalBar && (
@@ -197,7 +212,7 @@ export function PcSessionTabBar({
   )
 }
 
-const TAB = 'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors'
-const TAB_ACTIVE = 'bg-[var(--workspace-surface-900)] text-[var(--workspace-text-strong)] shadow-sm ring-1 ring-[color:var(--workspace-border-soft)]'
+const TAB = 'flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors'
+const TAB_ACTIVE = 'bg-[var(--workspace-accent-soft)] text-[var(--workspace-accent-text)] font-semibold'
 const TAB_IDLE = 'text-workspace-nav hover:bg-[var(--workspace-nav-hover-bg)] hover:text-[var(--workspace-nav-hover-text)]'
 const ICON_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-workspace-nav transition-colors hover:bg-[var(--workspace-nav-hover-bg)] hover:text-[var(--workspace-nav-hover-text)]'

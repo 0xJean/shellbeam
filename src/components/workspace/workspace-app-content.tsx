@@ -100,7 +100,7 @@ export function WorkspaceAppContent({
   }
   if (app === 'services') {
     if ((hostId || hostAddress) && resolveAuthSecret) {
-      return <WorkspaceServicesApp onOpenLogs={openDiagnosticLogs} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
+      return <WorkspaceServicesApp mobileVisible={presentation === 'mobile' && surfaceVisible} onOpenLogs={openDiagnosticLogs} vaultId={activeVaultId} selectedHostId={hostId} hostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
     }
     return <WorkspaceEmptyApp app={app} />
   }

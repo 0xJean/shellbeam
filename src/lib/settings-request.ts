@@ -18,6 +18,10 @@ export function openSettingsCategory(category: SettingsCategory, subtab?: string
   window.dispatchEvent(new CustomEvent(SETTINGS_OPEN_EVENT, { detail: { category, subtab: pendingSubtab } }))
 }
 
+// Reading during render must be repeatable. Lazy mounts can suspend and retry.
+export function pendingSettingsCategory() { return pending }
+export function pendingSettingsSubtab() { return pendingSubtab }
+
 export function consumeSettingsCategoryRequest(): SettingsCategory | null {
   const value = pending
   pending = null
