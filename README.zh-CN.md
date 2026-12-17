@@ -109,7 +109,7 @@ ShellBeam 在启动时及每 12 小时检查一次 GitHub Releases 以便提醒�
 | 工具 | 版本 |
 |------|------|
 | [Node.js](https://nodejs.org/) | 20+ |
-| [Rust](https://rustup.rs/) | 1.91+ |
+| [Rust](https://rustup.rs/) | 1.94+ |
 | [Tauri CLI](https://v2.tauri.app/start/prerequisites/) | 2.x |
 
 macOS / iOS 构建需要 Xcode 与 `rustup component add llvm-tools`（Xcode 27+ 下 `swift-rs` 必需）。Linux 需要 `libwebkit2gtk-4.1-dev`、`libappindicator3-dev` 等系统库，参见 [Tauri 环境要求](https://v2.tauri.app/start/prerequisites/)。

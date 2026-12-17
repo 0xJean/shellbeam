@@ -1,8 +1,7 @@
 //! SSH key generation and import from file.
 
 use serde::{Deserialize, Serialize};
-use ssh_key::rand_core::OsRng;
-use ssh_key::{Algorithm, LineEnding, PrivateKey};
+use ssh_key::{getrandom::SysRng, rand_core::UnwrapErr, Algorithm, LineEnding, PrivateKey};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +18,7 @@ pub struct GenerateSshKeyResult {
 /// Returns private key (OpenSSH PEM) and public key (OpenSSH format).
 #[tauri::command]
 pub fn generate_ssh_key(comment: Option<String>) -> Result<GenerateSshKeyResult, String> {
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     let mut private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).map_err(|err| {
         standard_error_from_raw("keys", "generate", format!("Generate key failed: {err}"))
     })?;
@@ -270,6 +269,15 @@ pub async fn pick_ssh_private_key_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_ed25519_key_round_trips_with_its_public_key_and_comment() {
+        let pair = generate_ssh_key(Some("ops@host".into())).unwrap();
+        let key = PrivateKey::from_openssh(&pair.private_key).unwrap();
+        assert_eq!(key.algorithm(), Algorithm::Ed25519);
+        assert_eq!(key.public_key().comment().as_bytes(), b"ops@host");
+        assert_eq!(key.public_key().to_openssh().unwrap(), pair.public_key);
+    }
 
     #[test]
     fn rejects_public_key_files_and_points_to_sibling_private_key() {

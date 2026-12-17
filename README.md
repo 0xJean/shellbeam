@@ -110,7 +110,7 @@ See [Development](#development) below.
 | Tool | Version |
 |------|---------|
 | [Node.js](https://nodejs.org/) | 20+ |
-| [Rust](https://rustup.rs/) | 1.91+ |
+| [Rust](https://rustup.rs/) | 1.94+ |
 | [Tauri CLI](https://v2.tauri.app/start/prerequisites/) | 2.x |
 
 macOS / iOS builds require Xcode and `rustup component add llvm-tools` (required by `swift-rs` on Xcode 27+). Linux requires `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, and other system libraries — see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
