@@ -398,6 +398,15 @@ mod platform {
             process::{Child, Command, Stdio},
             thread,
         };
+
+        #[test]
+        fn bridged_session_bus_addresses_are_supported() {
+            // Parse only. No process is launched and no desktop bus is contacted.
+            for address in ["unixexec:path=systemd-stdio-bridge", "ibus:"] {
+                assert!(address.parse::<zbus::Address>().is_ok(), "{address}");
+            }
+        }
+
         fn isolated_bus() -> Connection {
             assert_eq!(
                 std::env::var("SHELLBEAM_NOTIFICATION_TEST_BUS").as_deref(),
