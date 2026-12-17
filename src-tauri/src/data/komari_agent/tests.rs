@@ -85,10 +85,27 @@ fn requires_domain_separated_signature_exact_size_hash_and_runtime() {
     assert!(artifact::verify(&root).is_err());
 }
 #[test]
+fn agent_timestamps_preserve_offsets_and_reject_malformed_dates() {
+    for text in [
+        "2026-10-21T12:00:00.123456789Z",
+        "2026-10-21t20:00:00.123+08:00",
+        "2026-10-21 07:00:00.123-05:00",
+    ] {
+        assert_eq!(timestamp_ms(text), Some(1_792_584_000_123));
+    }
+    assert_eq!(timestamp_ms("1969-12-31T23:59:59.999999Z"), Some(-1));
+    for text in [
+        "2026-10-21X12:00:00Z",
+        "2026-10-21T12:00:00",
+        "2026-02-29T12:00:00Z",
+        "2026-10-21T12:00:00Zextra",
+    ] {
+        assert_eq!(timestamp_ms(text), None);
+    }
+}
+#[test]
 fn original_samples_only_and_freshness_never_uses_receipt_time() {
-    let t = chrono::DateTime::parse_from_rfc3339("2026-10-21T12:00:00Z")
-        .unwrap()
-        .timestamp_millis();
+    let t: i64 = 1_792_584_000_000;
     assert_eq!(
         sample(
             &json!({"data":{"records":[{"cpu":1,"time":"2026-10-21T12:00:00Z"}]}}),

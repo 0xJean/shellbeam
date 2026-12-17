@@ -318,27 +318,27 @@ fn toast_xml(title: &str, body: &str) -> String {
 mod platform {
     use super::*;
     use std::{collections::HashMap, time::Duration};
-    use zbus::{
-        blocking::{connection::Builder, Connection},
-        zvariant::Value,
-    };
+    use zbus::{block_on, connection::Builder, Connection, Variant};
 
+    // The Tauri commands run this adapter on a blocking worker.
     fn connection() -> Result<Connection, String> {
-        Builder::session()
-            .and_then(|builder| builder.method_timeout(Duration::from_secs(2)).build())
-            .map_err(|_| "system-unavailable".into())
+        block_on(
+            Builder::session()
+                .method_timeout(Duration::from_secs(2))
+                .build(),
+        )
+        .map_err(|_| "system-unavailable".into())
     }
 
     fn permission_on(connection: &Connection) -> Result<NotificationPermission, String> {
-        let reply = connection
-            .call_method(
-                Some("org.freedesktop.Notifications"),
-                "/org/freedesktop/Notifications",
-                Some("org.freedesktop.Notifications"),
-                "GetServerInformation",
-                &(),
-            )
-            .map_err(|_| "system-unavailable".to_string())?;
+        let reply = block_on(connection.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "GetServerInformation",
+            &(),
+        ))
+        .map_err(|_| "system-unavailable".to_string())?;
         let _: (String, String, String, String) = reply
             .body()
             .deserialize()
@@ -360,24 +360,23 @@ mod platform {
         title: &str,
         body: &str,
     ) -> Result<(), String> {
-        let reply = connection
-            .call_method(
-                Some("org.freedesktop.Notifications"),
-                "/org/freedesktop/Notifications",
-                Some("org.freedesktop.Notifications"),
-                "Notify",
-                &(
-                    identifier,
-                    0u32,
-                    "",
-                    title,
-                    body,
-                    Vec::<&str>::new(),
-                    HashMap::<&str, Value<'_>>::new(),
-                    5_000i32,
-                ),
-            )
-            .map_err(|_| "system-send-failed".to_string())?;
+        let reply = block_on(connection.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &(
+                identifier,
+                0u32,
+                "",
+                title,
+                body,
+                Vec::<&str>::new(),
+                HashMap::<&str, Variant<'_>>::new(),
+                5_000i32,
+            ),
+        ))
+        .map_err(|_| "system-send-failed".to_string())?;
         let id: u32 = reply
             .body()
             .deserialize()
