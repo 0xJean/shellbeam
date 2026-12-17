@@ -35,7 +35,7 @@ hmac = "0.12.1"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 zip = { version = "9", default-features = false }
 ed25519-dalek = "3"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+time = { version = "0.3", features = ["parsing"] }
 rand = "0.9.2"
 base64 = "0.22.1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
@@ -86,7 +86,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIApplication", "UIResponder", "block2"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies.zbus]
-version = "5"
+version = "6"
+default-features = false
+# Preserve the session bus transports that were built into zbus 5 on Unix.
+features = ["default-rt", "ibus", "unixexec"]
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc = "0.2"
@@ -100,6 +103,11 @@ webkit2gtk = "3"
 [dev-dependencies]
 proptest = "1.5"
 proptest-state-machine = "0.3"
+
+[patch.crates-io]
+# Drop once iroh resolves a published netwatch without chrono and wmi's default
+# date feature on Windows. https://github.com/n0-computer/net-tools/pull/290
+netwatch = { git = "https://github.com/n0-computer/net-tools", rev = "0796e45740050a59407b3f652f1523e32605f52e" }
 
 # Optimize cryptographic and property-testing crates in dev/test builds (~30x faster PBKDF2 & proptest).
 [profile.dev.package.pbkdf2]

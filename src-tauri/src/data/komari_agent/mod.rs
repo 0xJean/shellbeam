@@ -27,6 +27,7 @@ use std::{
 };
 use store::Record;
 use tauri::Manager;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -282,6 +283,16 @@ fn rpc(remote: &service::Remote, token: &str, method: &str, node: &str) -> Resul
         None,
     )
 }
+fn timestamp_ms(value: &str) -> Option<i64> {
+    // time's RFC 3339 parser also accepts arbitrary single-byte separators.
+    // Keep the original validation for node identity and sample freshness.
+    if !matches!(value.as_bytes().get(10), Some(b'T' | b't' | b' ')) {
+        return None;
+    }
+    let timestamp = OffsetDateTime::parse(value, &Rfc3339).ok()?;
+    Some(timestamp.unix_timestamp() * 1_000 + i64::from(timestamp.millisecond()))
+}
+
 fn node(remote: &service::Remote, token: &str, id: &str) -> Result<(String, String), String> {
     let v = rpc(remote, token, "admin:getClient", id)?;
     if v["uuid"].as_str() != Some(id) {
@@ -289,7 +300,7 @@ fn node(remote: &service::Remote, token: &str, id: &str) -> Result<(String, Stri
     }
     let created = v["created_at"]
         .as_str()
-        .filter(|v| chrono::DateTime::parse_from_rfc3339(v).is_ok())
+        .filter(|v| timestamp_ms(v).is_some())
         .ok_or("KOMARI_AGENT_NODE_CHANGED")?;
     Ok((
         created.into(),
@@ -315,8 +326,7 @@ fn sample(value: &Value, depth: usize) -> i64 {
             .get("time")
             .or_else(|| value.get("updated_at"))
             .and_then(Value::as_str)
-            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.timestamp_millis())
+            .and_then(timestamp_ms)
             .unwrap_or(0);
     }
     ["records", "reports", "data", "result"]
