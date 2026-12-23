@@ -9,6 +9,31 @@ const host = { id: 'host-1', name: 'Production', address: '10.0.0.1', port: 22, 
 const snapshot: NetworkOpsSnapshot = { status: 'ready', sections: { LISTEN: 'ready', CONNECTIONS: 'ready', INTERFACES: 'ready', ROUTES: 'ready', SUMMARY: 'ready' }, listeners: [{ protocol: 'tcp', state: 'LISTEN', localAddress: '[::]:443', remoteAddress: '[::]:*', port: 443, pid: '120', process: 'nginx' }], connections: [], interfaces: [{ name: 'eth0', family: 'inet', address: '10.0.0.1/24' }], routes: ['default via 10.0.0.254 dev eth0'], summary: 'TCP: 10', truncated: [], sampledAt: 1000, transport: 'proxy-jump' }
 describe('Network ops panel', () => {
   beforeEach(() => { collectNetworkOps.mockReset(); collectNetworkOps.mockResolvedValue(snapshot) })
+  it('keeps the network controls ahead of changing snapshot metadata while opening health checks', async () => {
+    let finish: (value: NetworkOpsSnapshot) => void = () => {}
+    collectNetworkOps.mockReturnValueOnce(new Promise<NetworkOpsSnapshot>((resolve) => { finish = resolve }))
+    const onOpenTerminal = vi.fn()
+    render(<NetworkOpsPanel host={host} vaultId="team" resolveAuthSecret={async () => 'secret'} onOpenTerminal={onOpenTerminal} onOpenServices={vi.fn()} onOpenLogs={vi.fn()} />)
+    await waitFor(() => expect(collectNetworkOps).toHaveBeenCalledOnce())
+    const health = screen.getByTestId('network-tab-health')
+    const inspect = screen.getByRole('button', { name: 'Inspect in Terminal' })
+    // Metadata can wrap. It must follow both click targets, outside the tablist.
+    function checkOrder(metadata: HTMLElement) {
+      expect(screen.getByRole('tablist')).not.toContainElement(metadata)
+      for (const control of [inspect, health]) {
+        expect(control.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      }
+    }
+    checkOrder(screen.getByRole('status'))
+    fireEvent.click(health)
+    finish(snapshot)
+    checkOrder(await screen.findByTitle('Sampled'))
+    checkOrder(screen.getByRole('status'))
+    expect(screen.getByTestId('network-tab-health')).toBe(health)
+    expect(health).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('network-health-checks')).toBeVisible()
+    expect(onOpenTerminal).not.toHaveBeenCalled()
+  })
   it('renders observed sockets and routes, keeps health checks scoped and offers safe same-host handoffs', async () => {
     const onOpenTerminal = vi.fn(); const onOpenServices = vi.fn(); const onOpenLogs = vi.fn()
     render(<NetworkOpsPanel host={host} vaultId="team" resolveAuthSecret={async () => 'secret'} onOpenTerminal={onOpenTerminal} onOpenServices={onOpenServices} onOpenLogs={onOpenLogs} />)
