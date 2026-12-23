@@ -44,7 +44,8 @@ jobs:
     if: >-
       github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && inputs.build_macos)
-    runs-on: macos-latest
+    # The build still targets both Apple Silicon and Intel. Keep iOS on its own runner.
+    runs-on: macos-26-intel
     outputs:
       signed: ${{ steps.build.outputs.signed }}
     steps:
