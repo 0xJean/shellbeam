@@ -18,6 +18,7 @@ import { SitesSslPanel } from '../sites-ssl-panel'
 
 export interface WorkspaceAppContentProps {
   app: WorkspaceAppId
+  transferTitle?: HTMLDivElement | null
   presentation: 'window' | 'mobile'
   sessionId: string
   sessionVaultMismatch: boolean
@@ -40,6 +41,7 @@ export interface WorkspaceAppContentProps {
 
 export function WorkspaceAppContent({
   app,
+  transferTitle,
   presentation,
   sessionId,
   sessionVaultMismatch,
@@ -82,7 +84,7 @@ export function WorkspaceAppContent({
   }
   if (app === 'fileTransfer') {
     if ((hostId || hostAddress) && resolveAuthSecret) {
-      return <WorkspaceFileTransferApp vaultId={activeVaultId} presentation={presentation} selectedHostId={hostId} selectedHostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
+      return <WorkspaceFileTransferApp transferTitle={transferTitle} vaultId={activeVaultId} presentation={presentation} selectedHostId={hostId} selectedHostAddress={hostAddress} hosts={hosts} resolveAuthSecret={resolveAuthSecret} />
     }
     return <WorkspaceEmptyApp app={app} />
   }

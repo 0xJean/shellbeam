@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { hasSshConnection } from '@/lib/hosts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useT } from '@/lib/i18n'
@@ -15,6 +16,7 @@ import {
   Trash2,
   HardDrive,
   Laptop,
+  Monitor,
   Server,
   Upload,
   X,
@@ -88,6 +90,7 @@ function useContainerWidth(ref: React.RefObject<HTMLElement | null>) {
 }
 
 interface SftpDualPaneProps {
+  transferTitle?: HTMLDivElement | null
   hosts: HostProfile[]
   selectedHostId: string | null
   vaultId?: string
@@ -99,7 +102,7 @@ export function SftpDualPane(props: SftpDualPaneProps) {
   return <SftpSession key={props.vaultId} {...props} />
 }
 
-function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, className }: SftpDualPaneProps) {
+function SftpSession({ transferTitle, hosts, selectedHostId, vaultId, resolveAuthSecret, className }: SftpDualPaneProps) {
   const { t, locale } = useT()
   const c = sftpCopyFor(locale)
   const m = mobileMiscV3Copy[locale]?.files ?? mobileMiscV3Copy['zh-CN'].files
@@ -116,6 +119,8 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
   })
   const containerWidth = useContainerWidth(containerRef)
   const isCompact = containerWidth < COMPACT_BREAKPOINT
+  const windowed = transferTitle !== undefined
+  const dualWindow = windowed && !isCompact
   const inventoryStates = useWorkspaceInventoryStates()
   const networkByAddress = useHostNetworkMetadata(hosts.map((host) => host.address))
 
@@ -314,7 +319,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       if (!await remoteFs.uploadFiles(files)) { settleBatch(batch, 'stopped'); settled = true; setTransferStatus(t('files.operation.cancelled')); return }
       settleBatch(batch, 'done')
       settled = true
-      setTransferStatus(`Uploaded ${done} file(s)${doneSuffix}`)
+      setTransferStatus(windowed ? '' : `Uploaded ${done} file(s)${doneSuffix}`)
       await loadRemoteDir()
     } catch (err) {
       if (!settled) settleBatch(batch, 'failed')
@@ -356,7 +361,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       }
       settleBatch(batch, 'done')
       settled = true
-      setTransferStatus(`Downloaded ${done} file(s)`)
+      setTransferStatus(windowed ? '' : `Downloaded ${done} file(s)`)
       await loadLocalDir()
     } catch (err) {
       if (!settled) settleBatch(batch, 'failed')
@@ -471,10 +476,18 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
     />
   ) : null
 
+  const canUpload = !transferring && localSelected.size > 0 && !!remoteHost && remoteConnected
+  const canDownload = !transferring && remoteSelected.size > 0 && !!remoteHost && remoteConnected
+
   const localPaneEl = (
     <FilePane
-      title={c.local}
-      icon={<Laptop className="h-4 w-4" />}
+      title={dualWindow ? t('sftpPane.local') : c.local}
+      icon={dualWindow ? <Monitor /> : <Laptop className="h-4 w-4" />}
+      windowControls={dualWindow ? {
+        footer: t('sftpPane.localDisk'),
+        label: t('sftp.uploadToRemote'), icon: <Upload />,
+        enabled: canUpload && localEntries.some(entry => !entry.isDir && localSelected.has(entry.path)), transfer: () => void transferToRemote(),
+      } : undefined}
       entries={localEntries}
       currentDir={localDir}
       loading={localLoading}
@@ -484,7 +497,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       onGoUp={localGoUp}
       onEnterDir={handleLocalEnter}
       onToggleSelect={(p) => toggleSetValue(setLocalSelected, p)}
-      onSelectAll={() => setLocalSelected(new Set(localEntries.map((e) => e.path)))}
+      onSelectAll={(paths) => setLocalSelected(new Set(paths))}
       onClearSelection={() => setLocalSelected(new Set())}
       filter={localFilter}
       onFilterChange={setLocalFilter}
@@ -495,9 +508,14 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
   const remoteResource = getHostInventoryResource(remoteHost, inventoryStates)
   const remotePaneEl = (
     <FilePane
-      title={c.remote}
-      badge={remoteHost ? `${remoteHost.name} (${remoteHost.address})` : undefined}
-      icon={remoteHost && remoteResource?.os
+      title={dualWindow && remoteHost ? remoteHost.name : c.remote}
+      badge={!dualWindow && remoteHost ? `${remoteHost.name} (${remoteHost.address})` : undefined}
+      windowControls={dualWindow ? {
+        footer: remoteConnected ? 'SFTP' : '—',
+        label: t('sftp.downloadToLocal'), icon: <Download />,
+        enabled: canDownload && remoteEntries.some(entry => !entry.isDir && remoteSelected.has(entry.path)), transfer: () => void transferToLocal(),
+      } : undefined}
+      icon={!dualWindow && remoteHost && remoteResource?.os
         ? <WorkspaceOsIcon os={remoteResource.os} className="h-4 w-4" />
         : <Server className="h-4 w-4" />}
       entries={remoteEntries}
@@ -509,7 +527,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       onGoUp={remoteGoUp}
       onEnterDir={handleRemoteEnter}
       onToggleSelect={(p) => toggleSetValue(setRemoteSelected, p)}
-      onSelectAll={() => setRemoteSelected(new Set(remoteEntries.map((e) => e.path)))}
+      onSelectAll={(paths) => setRemoteSelected(new Set(paths))}
       onClearSelection={() => setRemoteSelected(new Set())}
       filter={remoteFilter}
       onFilterChange={setRemoteFilter}
@@ -524,8 +542,6 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
     />
   )
 
-  const canUpload = !transferring && localSelected.size > 0 && !!remoteHost && remoteConnected
-  const canDownload = !transferring && remoteSelected.size > 0 && !!remoteHost && remoteConnected
   const roundButton = 'h-9 w-9 rounded-full border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] p-0 text-[var(--workspace-text-muted)] hover:bg-[var(--workspace-surface-700)] hover:text-[var(--workspace-text-strong)]'
   const tabButton = (active: boolean) => cn(
     'flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
@@ -573,10 +589,72 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
     </div>
   )
 
+  // Keep an address in the caption when the display name alone would be ambiguous.
+  const sshHosts = hosts.filter(hasSshConnection)
+  const nameCounts = new Map<string, number>()
+  if (windowed) {
+    for (const host of sshHosts) nameCounts.set(host.name, (nameCounts.get(host.name) ?? 0) + 1)
+  }
+  const hostPicker = (
+    <Select
+      disabled={transferring}
+      value={selectedRemoteHostId ?? ''}
+      onChange={(v) => {
+        const id = v || null
+        setSelectedRemoteHostId(id)
+        autoConnectHostRef.current = null
+        setRemoteConnected(false)
+        setRemoteEntries([])
+        if (id && isCompact) setActiveTab('remote')
+      }}
+      placeholder={t('sftp.selectHost')}
+      className={cn(
+        'h-8 text-xs [&_button]:h-8 [&_button]:text-xs',
+        isCompact ? 'min-w-0 flex-1' : 'max-w-[220px]',
+      )}
+      options={[
+        { value: '', label: t('sftp.selectHost') },
+        ...sshHosts.map((h) => ({
+          value: h.id,
+          label: nameCounts.get(h.name) === 1 ? h.name : `${h.name} (${h.address})`,
+          icon: (
+            <HostMetadataLine
+              network={networkByAddress[h.address]}
+              resource={getHostInventoryResource(h, inventoryStates)}
+              showLocationText={false}
+              showSystemText={false}
+              className="gap-x-1"
+              iconClassName="h-3 w-3"
+            />
+          ),
+          description: (
+            <>
+              {nameCounts.get(h.name) === 1 && <span className="block break-all">{h.address}</span>}
+              <HostMetadataLine
+                network={networkByAddress[h.address]}
+                resource={getHostInventoryResource(h, inventoryStates)}
+                className="flex-nowrap"
+                itemClassName="max-w-[7rem]"
+                iconClassName="h-3 w-3"
+              />
+            </>
+          ),
+        })),
+      ]}
+    />
+  )
+
   return (
     // On a short phone screen the list keeps a usable height and the whole page scrolls instead.
-    <div ref={containerRef} className={cn('flex h-full min-h-0 flex-col gap-3 p-4 text-[var(--workspace-text)]', !isCompact && 'sftp-browser', isCompact && 'overflow-y-auto', className)}>
-      <header className={cn('flex shrink-0 flex-wrap items-center gap-2.5', !isCompact && 'items-start gap-3')}>
+    <div ref={containerRef} className={cn('flex h-full min-h-0 flex-col gap-3 p-4 text-[var(--workspace-text)]', !isCompact && 'sftp-browser', isCompact && 'overflow-y-auto', dualWindow && 'os-transfer', className)}>
+      {transferTitle ? createPortal(
+        <>
+          {hostPicker}
+          <i className="os-link-state" data-connected={remoteConnected || undefined} aria-hidden="true" />
+          {remoteConnected && <span className="sr-only">{t('workspace.desktop.connected')}</span>}
+        </>,
+        transferTitle,
+      ) : !windowed && <header className={cn('flex shrink-0 flex-wrap items-center gap-2.5', !isCompact && 'items-start gap-3')}>
         <div className={cn('min-w-0', isCompact ? 'shrink-0' : 'flex-1 basis-60')}>
           <div className="flex items-center gap-3">
             <h1 className="text-[22px] font-bold tracking-tight text-[var(--workspace-text-strong)]">{t('sftp.title')}</h1>
@@ -587,49 +665,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
           {!isCompact && <p className="mt-1 text-[13px] text-[var(--workspace-text-muted)]">{c.subtitle}</p>}
         </div>
         <div className={cn('flex items-center gap-2', isCompact ? 'min-w-0 flex-1' : 'flex-wrap')}>
-          <Select
-            disabled={transferring}
-            value={selectedRemoteHostId ?? ''}
-            onChange={(v) => {
-              const id = v || null
-              setSelectedRemoteHostId(id)
-              autoConnectHostRef.current = null
-              setRemoteConnected(false)
-              setRemoteEntries([])
-              if (id && isCompact) setActiveTab('remote')
-            }}
-            placeholder={t('sftp.selectHost')}
-            className={cn(
-              'h-8 text-xs [&_button]:h-8 [&_button]:text-xs',
-              isCompact ? 'min-w-0 flex-1' : 'max-w-[220px]',
-            )}
-            options={[
-              { value: '', label: t('sftp.selectHost') },
-              ...hosts.filter(hasSshConnection).map((h) => ({
-                value: h.id,
-                label: `${h.name} (${h.address})`,
-                icon: (
-                  <HostMetadataLine
-                    network={networkByAddress[h.address]}
-                    resource={getHostInventoryResource(h, inventoryStates)}
-                    showLocationText={false}
-                    showSystemText={false}
-                    className="gap-x-1"
-                    iconClassName="h-3 w-3"
-                  />
-                ),
-                description: (
-                  <HostMetadataLine
-                    network={networkByAddress[h.address]}
-                    resource={getHostInventoryResource(h, inventoryStates)}
-                    className="flex-nowrap"
-                    itemClassName="max-w-[7rem]"
-                    iconClassName="h-3 w-3"
-                  />
-                ),
-              })),
-            ]}
-          />
+          {hostPicker}
           {!isCompact && (
             <Button
               size="sm"
@@ -642,7 +678,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
             </Button>
           )}
         </div>
-      </header>
+      </header>}
 
       {isCompact && selecting && (
         <div data-testid="sftp-selection-header" className="flex shrink-0 items-center justify-between gap-2">
@@ -681,7 +717,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
         </div>
       )}
 
-      <div className={cn('min-h-0 flex-1', isCompact && 'min-h-[22rem]')}>
+      <div className={cn('min-h-0 flex-1', isCompact && (windowed ? 'min-h-[15rem]' : 'min-h-[22rem]'))}>
         {isCompact ? (
           <div className="flex h-full flex-col gap-2">
             <div className="flex min-h-0 flex-1 flex-col">
@@ -712,10 +748,10 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
           </div>
         ) : (
           <div ref={splitContainerRef} className="sftp-columns flex h-full min-h-0">
-            <div style={{ flexBasis: `calc(${splitResize.size}% - 22px)` }} className="flex min-h-0 min-w-0 shrink-0 grow-0 flex-col">
+            <div style={{ flexBasis: `calc(${splitResize.size}% - ${dualWindow ? 0.5 : 22}px)` }} className="flex min-h-0 min-w-0 shrink-0 grow-0 flex-col">
               {localPaneEl}
             </div>
-            <div className="relative flex w-11 shrink-0 flex-col items-center justify-center gap-2">
+            <div className={cn('relative flex shrink-0 flex-col items-center justify-center gap-2', dualWindow ? 'w-px' : 'w-11')}>
               <PanelResizeHandle
                 testId="sftp-split-resize-handle"
                 label={t('panel.resizeHint')}
@@ -723,7 +759,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
                 className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-3"
                 {...splitResize.handleProps}
               />
-              <Button
+              {!dualWindow && <Button
                 variant="outline"
                 size="sm"
                 className={cn(roundButton, 'relative z-30 bg-[var(--workspace-surface-950)]')}
@@ -732,8 +768,8 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
                 title={t('sftp.uploadToRemote')}
               >
                 <ArrowRight className="h-4 w-4" />
-              </Button>
-              <Button
+              </Button>}
+              {!dualWindow && <Button
                 variant="outline"
                 size="sm"
                 className={cn(roundButton, 'relative z-30 bg-[var(--workspace-surface-950)]')}
@@ -742,7 +778,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
                 title={t('sftp.downloadToLocal')}
               >
                 <ArrowLeft className="h-4 w-4" />
-              </Button>
+              </Button>}
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {remotePaneEl}
@@ -752,7 +788,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
       </div>
 
       {(!isCompact || transfers.length > 0) && (
-        <SftpTransferQueue items={transfers} onClearFinished={() => setTransfers(clearFinishedTransfers)} />
+        <SftpTransferQueue collapsible={dualWindow} items={transfers} onClearFinished={() => setTransfers(clearFinishedTransfers)} />
       )}
 
       {transferStatus && (
@@ -760,7 +796,7 @@ function SftpSession({ hosts, selectedHostId, vaultId, resolveAuthSecret, classN
           'flex shrink-0 items-start gap-2 rounded-lg border px-3 py-2 text-xs',
           transferring
             ? 'border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-900)] text-[var(--workspace-text-muted)]'
-            : 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+            : 'border-amber-500/30 bg-amber-500/10 text-[var(--workspace-status-warn-text)]',
         )}>
           {transferring
             ? <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[hsl(var(--primary))]" />

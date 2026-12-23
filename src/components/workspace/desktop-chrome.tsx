@@ -15,6 +15,15 @@ import {
   PanelLeft,
   Search,
   Settings2,
+  Settings,
+  Boxes,
+  ChartNoAxesCombined,
+  Container,
+  Folder,
+  ScrollText,
+  SquareTerminal,
+  Server,
+  Sparkles,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -24,7 +33,6 @@ import type { WorkspaceAppId } from '@/lib/workspace'
 import logo from '@/assets/logo.png'
 import { DesktopBadge } from './workspace-artwork'
 import { DesktopWallpaper } from './desktop-wallpaper'
-
 import { appLabel } from './desktop-apps'
 
 const apps: WorkspaceAppId[] = [
@@ -43,7 +51,15 @@ const apps: WorkspaceAppId[] = [
   'sitesSsl',
   'toolManager',
 ]
-const pins: WorkspaceAppId[] = ['terminal', 'fileSystem', 'browser', 'charts', 'fileTransfer', 'docker', 'logs']
+const dockApps: Partial<Record<WorkspaceAppId, LucideIcon>> = {
+  terminal: SquareTerminal,
+  fileTransfer: Folder,
+  charts: ChartNoAxesCombined,
+  services: Boxes,
+  logs: ScrollText,
+  docker: Container,
+}
+const pins = Object.keys(dockApps) as WorkspaceAppId[]
 const orderKey = 'shellbeam.workspace.icon-order'
 const wallKey = 'shellbeam.workspace.wallpaper'
 
@@ -124,6 +140,7 @@ function Clock({ large = false }: { large?: boolean }) {
 
 export interface DesktopWindowState {
   app: WorkspaceAppId
+  moved?: boolean
   x: number
   y: number
   width?: number
@@ -144,6 +161,7 @@ interface ChromeProps {
   onMaximize: (app: WorkspaceAppId) => void
   onClose: (app: WorkspaceAppId) => void
   onArrange: () => void
+  onAssistant?: () => void
   onList: () => void
   surfaceVisible: boolean
   children: (unobstructed: boolean) => ReactNode
@@ -161,6 +179,7 @@ export function DesktopChrome({
   onMaximize,
   onArrange,
   onList,
+  onAssistant,
   surfaceVisible,
   children,
 }: ChromeProps) {
@@ -246,6 +265,7 @@ export function DesktopChrome({
       <small>{hint}</small>
     </button>
   )
+  const openSettings = () => onNavigate ? onNavigate('settings') : openSettingsCategory('general')
   const desktopItems = (
     <>
       {item(t('workspace.desktop.home'), () => launch('overview'), Monitor)}
@@ -268,6 +288,7 @@ export function DesktopChrome({
     )
   }
   function dockIcon(app: WorkspaceAppId) {
+    const Icon = dockApps[app]
     const win = windows.find((w) => w.app === app)
     const title = win?.minimized ? t('workspace.desktop.minimized', { app: appLabel(app) }) : appLabel(app)
     return (
@@ -282,7 +303,7 @@ export function DesktopChrome({
         data-minimized={win?.minimized || undefined}
         onClick={() => (current === app && !win?.minimized ? onHide(app) : launch(app))}
       >
-        <DesktopBadge app={app} />
+        {Icon ? <span className="ds-badge" data-art={app}><Icon /></span> : <DesktopBadge app={app} />}
         <em>{title}</em>
       </button>
     )
@@ -310,7 +331,7 @@ export function DesktopChrome({
         }
       }}
       onContextMenu={(event) => {
-        if ((event.target as Element).closest('.os-window,.os-bar,.os-deck,.os-pop,.os-launch-dialog,.os-home')) return
+        if ((event.target as Element).closest('.os-window,.os-bar,.os-deck,.os-pop,.os-launch-dialog,.os-widgets')) return
         event.preventDefault()
         const bounds = event.currentTarget.getBoundingClientRect()
         setPosition({
@@ -340,7 +361,7 @@ export function DesktopChrome({
               )}
               {item(
                 t('nav.settings'),
-                () => (onNavigate ? onNavigate('settings') : openSettingsCategory('general')),
+                openSettings,
                 Settings2
               )}
             </>
@@ -402,6 +423,9 @@ export function DesktopChrome({
             <PanelLeft size={15} />
             {t('workspace.layout.list')}
           </button>
+          <button type="button" onClick={() => launch('overview')} aria-label={t('workspace.desktop.home')} title={t('workspace.desktop.home')} aria-pressed={current === 'overview'}>
+            <Monitor size={16} />
+          </button>
           <Clock />
         </div>
       </header>
@@ -410,7 +434,7 @@ export function DesktopChrome({
           {desktopItems}
         </div>
       )}
-      <div className="os-surface" inert={menu === 'launch'}>
+      <div className="os-surface" data-home={current === 'overview' || undefined} inert={menu === 'launch'}>
         {current === 'overview' && (
           <div className="os-time">
             <Clock large />
@@ -425,34 +449,29 @@ export function DesktopChrome({
         data-testid="workspace-desktop-taskbar"
         inert={menu === 'launch'}
       >
-        <div className="os-dock" style={{ '--dock-count': pins.length + other.length + 2 } as CSSProperties}>
+        <div className="os-dock" style={{ '--dock-count': pins.length + other.length + (onAssistant ? 3 : 2) } as CSSProperties}>
           <button
             type="button"
             aria-label={t('workspace.desktop.allApps')}
             className="os-menu-btn"
             onClick={() => toggle('launch')}
           >
-            <span className="os-launch">
-              {Array.from({ length: 9 }, (_, i) => (
-                <i key={i} />
-              ))}
-            </span>
+            <span className="ds-badge" data-art="launcher"><Server /></span>
             <em>{t('workspace.desktop.allApps')}</em>
           </button>
           {pins.map(dockIcon)}
           {other.length > 0 && <span className="os-separator" />}
           {other.map(dockIcon)}
           <span className="os-separator" />
-          <button
-            type="button"
-            onClick={() => launch('overview')}
-            aria-label={t('workspace.desktop.home')}
-            aria-pressed={current === 'overview'}
-          >
-            <span className="os-desktop">
-              <Monitor />
-            </span>
-            <em>{t('workspace.desktop.home')}</em>
+          {onAssistant && (
+            <button type="button" onClick={onAssistant} aria-label={t('tab.aiAssistant')}>
+              <span className="ds-badge" data-art="assistant"><Sparkles /></span>
+              <em>{t('tab.aiAssistant')}</em>
+            </button>
+          )}
+          <button type="button" onClick={openSettings} aria-label={t('nav.settings')}>
+            <span className="ds-badge" data-art="settings"><Settings /></span>
+            <em>{t('nav.settings')}</em>
           </button>
         </div>
       </div>

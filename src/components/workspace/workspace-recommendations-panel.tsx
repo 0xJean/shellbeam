@@ -1,3 +1,4 @@
+import { currentWorkspaceMetrics } from '@/lib/workspace-overview-display'
 import { useEffect, useState } from 'react'
 import type { HostProfile } from '@/lib/hosts'
 import type { WorkspaceAppId } from '@/lib/workspace'
@@ -44,18 +45,7 @@ export function WorkspaceRecommendationsPanel({ host, hosts, vaultId, onSelectAp
   const selected = scopedHost && view?.host.id === scopedHost.id
     && (!scopedHost.vaultId || view.host.vaultId === scopedHost.vaultId) ? view : null
   const inventory = scopedHost ? inventories[getWorkspaceInventoryHostKey(scopedHost)] : undefined
-  const freshness = selected?.health.freshness
-  // Resource recommendations must describe the same observation as the main
-  // cards. Asset refreshes and other providers' samples cannot renew its TTL.
-  const sampledAt = freshness?.sampledAt
-  const expiresAt = freshness?.expiresAt
-  const ttlMs = freshness?.ttlMs
-  const metrics = selected?.health.state === 'online' && selected.metrics && freshness && !freshness.stale
-    && typeof sampledAt === 'number' && Number.isFinite(sampledAt) && sampledAt > 0 && sampledAt <= now
-    && selected.metrics.sampledAt === sampledAt
-    && typeof expiresAt === 'number' && Number.isFinite(expiresAt)
-    && typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs >= 0
-    && now <= Math.min(expiresAt, sampledAt + ttlMs) ? selected.metrics : null
+  const metrics = currentWorkspaceMetrics(selected, now)
   const assetAge = inventory?.inventory ? now - inventory.inventory.scannedAt : Number.NaN
   const assets = inventory?.status === 'ready' && assetAge >= 0 && assetAge <= COLLECTION_LIMITS.cadence.inventoryTtlMs ? inventory.inventory : null
   const alerts = scopedHost ? loadLocalAlertState(scopedHost.vaultId, scopedHost.id).alerts.filter((alert) => alert.status === 'active' || alert.status === 'acknowledged') : []
@@ -77,10 +67,10 @@ export function WorkspaceRecommendationsPanel({ host, hosts, vaultId, onSelectAp
   if (variant === 'desktop') {
     if (items.length === 0 && !footer) return null
     return <section data-testid="workspace-recommendations" className={`sb-card min-w-0 px-4 py-3.5 ${className ?? ''}`}>
-      <div className="mb-1 flex items-baseline justify-between gap-3">
+      {items.length > 0 && <div className="mb-1 flex items-baseline justify-between gap-3">
         <h2 className="text-[13px] font-semibold text-[var(--workspace-text-strong)]">{t('workspace.section.recommendations')}</h2>
         <small className="text-[11px] text-[var(--workspace-text-muted)]">{t('workspace.desktop.tipsSource')}</small>
-      </div>
+      </div>}
       {items.map((item) => {
         const ok = OK_RECOMMENDATIONS.has(item.id)
         const Icon = ok ? CircleCheck : TriangleAlert
@@ -90,7 +80,7 @@ export function WorkspaceRecommendationsPanel({ host, hosts, vaultId, onSelectAp
           <button type="button" onClick={() => onSelectApp(item.targetApp)} className="shrink-0 rounded-md px-2.5 py-1 text-xs font-medium text-[var(--workspace-text-strong)] hover:bg-[var(--workspace-surface-800)]">{label(item.targetApp)}</button>
         </div>
       })}
-      {footer && <p className="mt-2 text-xs text-[var(--workspace-text-muted)]">{footer}</p>}
+      {footer && <p className="mt-2 text-xs text-[var(--workspace-text-muted)] first:mt-0">{footer}</p>}
     </section>
   }
   if (items.length === 0) return null

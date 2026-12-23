@@ -72,6 +72,45 @@ describe('sftp dual pane', () => {
     } as typeof ResizeObserver
   })
 
+  it('keeps one host selector in the desktop caption, and never transfers on filtering or switching hosts', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 940, 560))
+    const profiles = ['one', 'two'].map((id, i) => ({
+      id, name: 'Web', address: `192.0.2.${i + 1}`, username: id, port: 22,
+      authType: 'password' as const, group: '', tags: [], createdAt: 0, updatedAt: 0,
+    }))
+    const caption = document.createElement('div')
+    sftpListDir.mockImplementation(({ username }) => Promise.resolve([
+      { path: '/' + username, fileName: username, isDir: false },
+      { path: '/other', fileName: 'other', isDir: false },
+    ]))
+    const view = render(<SftpDualPane transferTitle={caption} hosts={profiles} selectedHostId="one" resolveAuthSecret={async () => 'test'} />)
+    await screen.findByText('one')
+    expect(view.queryByRole('combobox')).toBeNull()
+    expect(caption.querySelectorAll('select')).toHaveLength(1)
+    expect(caption.querySelector('select')?.selectedOptions[0].textContent).toBe('Web (192.0.2.1)')
+    expect(caption.querySelector('[data-connected]')).not.toBeNull()
+    const download = screen.getByRole('button', { name: 'sftp.downloadToLocal' })
+    expect(download).toBeDisabled()
+    fireEvent.change(screen.getAllByLabelText('sftpPane.filter')[1], { target: { value: 'one' } })
+    fireEvent.click(screen.getAllByLabelText('sftpPane.selectAll')[1])
+    fireEvent.change(screen.getAllByLabelText('sftpPane.filter')[1], { target: { value: '' } })
+    expect(screen.getByLabelText('one')).toBeChecked()
+    expect(screen.getByLabelText('other')).not.toBeChecked()
+    expect(download).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'sftpPane.actions' }))
+    expect(screen.getByTitle('sftpPane.rename')).toBeEnabled()
+    fireEvent.change(caption.querySelector('select')!, { target: { value: 'two' } })
+    await screen.findByText('two')
+    expect(screen.queryByText('one')).toBeNull()
+    expect(download).toBeDisabled()
+    expect(sftpListDir).toHaveBeenCalledTimes(2)
+    expect(sftpUploadFile).not.toHaveBeenCalled()
+    expect(sftpDeletePath).not.toHaveBeenCalled()
+    expect(sftpRenamePath).not.toHaveBeenCalled()
+    view.unmount()
+    expect(caption.childElementCount).toBe(0)
+  })
+
   it('auto-connects the currently selected host on mount', async () => {
     render(
       <SftpDualPane

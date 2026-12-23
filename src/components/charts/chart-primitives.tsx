@@ -281,7 +281,7 @@ export function Sparkline({ values, color = CHART_COLORS[0], kind = 'line', widt
   const points = values.map((value, index) => value == null ? null : `${(index * step).toFixed(1)},${(height - 2 - value / top * (height - 4)).toFixed(1)}`)
   const runs: string[][] = [[]]
   for (const point of points) { if (point) runs[runs.length - 1].push(point); else if (runs[runs.length - 1].length) runs.push([]) }
-  return <svg width={width} height={height} aria-hidden="true">
+  return <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
     {runs.filter((run) => run.length > 1).map((run, index) => <g key={index}>
       <path d={`M${run.join(' L')} L${run[run.length - 1].split(',')[0]},${height} L${run[0].split(',')[0]},${height} Z`} fill={color} opacity={0.15} />
       <path d={`M${run.join(' L')}`} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" />
