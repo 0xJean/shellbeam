@@ -1,3 +1,4 @@
+import type { SessionTab } from '@/lib/types'
 import { Pencil, Plug, RefreshCcwDot } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { connectionStatesCopy } from '@/lib/locales/connection-states'
@@ -15,6 +16,7 @@ interface WorkspaceShellProps {
   sessionConnectionKey?: string
   sessionVaultId?: string
   sessionId: string
+  sessionStatus?: SessionTab['status']
   mobile: boolean
   hostName: string
   hostAddress: string

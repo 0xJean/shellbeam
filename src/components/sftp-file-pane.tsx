@@ -2,6 +2,10 @@ import { useMemo, useState } from 'react'
 import { useT } from '@/lib/i18n'
 import {
   RefreshCw,
+  Ellipsis,
+  Folder,
+  FileCode2,
+  FileText,
   ArrowUp,
   CornerLeftUp,
   Filter,
@@ -40,6 +44,13 @@ function formatTime(ms?: number) {
 }
 
 export interface FilePaneProps {
+  windowControls?: {
+    footer: string
+    label: string
+    icon: React.ReactNode
+    enabled: boolean
+    transfer: () => void
+  }
   title: string
   icon: React.ReactNode
   badge?: React.ReactNode
@@ -52,7 +63,7 @@ export interface FilePaneProps {
   onGoUp: () => void
   onEnterDir: (path: string) => void
   onToggleSelect: (path: string) => void
-  onSelectAll: () => void
+  onSelectAll: (paths: string[]) => void
   onClearSelection: () => void
   filter: string
   onFilterChange: (v: string) => void
@@ -69,7 +80,7 @@ export interface FilePaneProps {
 }
 
 export function FilePane({
-  title, icon, badge, entries, currentDir, loading, selectedPaths,
+  windowControls, title, icon, badge, entries, currentDir, loading, selectedPaths,
   onDirChange, onRefresh, onGoUp, onEnterDir, onToggleSelect,
   onSelectAll, onClearSelection, filter, onFilterChange, placeholder,
   onDelete, onDeletePaths, onRename, onCreateDir, onChmod, onDropFiles, mutationsDisabled = false, selectionMode = false,
@@ -82,6 +93,8 @@ export function FilePane({
     return entries.filter((e) => e.fileName.toLowerCase().includes(q))
   }, [entries, filter])
 
+  const allVisibleSelected = filtered.length > 0 && filtered.every(entry => selectedPaths.has(entry.path))
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [renamingPath, setRenamingPath] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [creatingDir, setCreatingDir] = useState(false)
@@ -144,84 +157,112 @@ export function FilePane({
   const canDrop = !!onDropFiles && !mutationsDisabled
   const canGoUp = currentDir.replace(/\/$/, '').split('/').length > 1
 
+  const goUp = (
+    <Button variant="ghost" size="sm" className={iconButton} onClick={onGoUp} title={t('sftpPane.parentDir')}>
+      <ArrowUp className="h-3.5 w-3.5" />
+    </Button>
+  )
+  const actions = <>
+    {onCreateDir && (
+      <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.newFolder')}
+        disabled={mutationsDisabled} onClick={() => { setCreatingDir(true); setNewDirName('') }}>
+        <FolderPlus className="h-3.5 w-3.5" />
+      </Button>
+    )}
+    {onRename && (
+      <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.rename')}
+        disabled={!selectedEntry || mutationsDisabled} onClick={startRename}>
+        <Pencil className="h-3.5 w-3.5" />
+      </Button>
+    )}
+    {onChmod && (
+      <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.chmod')}
+        disabled={!selectedEntry || mutationsDisabled}
+        onClick={() => { if (selectedEntry) { setChmodPath(selectedEntry.path); setChmodValue('755') } }}>
+        <Shield className="h-3.5 w-3.5" />
+      </Button>
+    )}
+    {(onDelete || onDeletePaths) && (
+      <Button variant="ghost" size="sm" className={cn(iconButton, 'hover:text-[var(--workspace-status-bad)]')} title={t('sftpPane.delete')}
+        disabled={selectedPaths.size === 0 || mutationsDisabled}
+        onClick={() => {
+          if (onDeletePaths) onDeletePaths([...selectedPaths])
+          else for (const p of selectedPaths) onDelete?.(p)
+        }}>
+        <Trash2 className="h-3.5 w-3.5" />
+      </Button>
+    )}
+  </>
+
   return (
-    <div className="sb-card flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-[var(--workspace-text)]">
-      <div className="flex min-h-[48px] items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2">
+    <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-[var(--workspace-text)]', windowControls ? 'os-directory' : 'sb-card')}>
+      <div className="sftp-tools flex min-h-[48px] items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2">
         <span className="shrink-0 text-[var(--workspace-text-muted)]">{icon}</span>
-        <span className="shrink-0 truncate text-[13px] font-semibold text-[var(--workspace-text-strong)]">{title}</span>
+        <span title={title} className="min-w-0 truncate text-[13px] font-semibold text-[var(--workspace-text-strong)]">{title}</span>
         {badge && (
           <span className="min-w-0 truncate rounded-md bg-[var(--workspace-surface-800)] px-2 py-0.5 text-xs text-[var(--workspace-text-muted)]">{badge}</span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <Button variant="ghost" size="sm" className={iconButton} onClick={onGoUp} title={t('sftpPane.parentDir')}>
-            <ArrowUp className="h-3.5 w-3.5" />
-          </Button>
+          {!windowControls && goUp}
           <Button variant="ghost" size="sm" className={iconButton} onClick={onRefresh} disabled={loading} title={c.refresh}>
             <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
           </Button>
-          {onCreateDir && (
-            <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.newFolder')}
-              disabled={mutationsDisabled} onClick={() => { setCreatingDir(true); setNewDirName('') }}>
-              <FolderPlus className="h-3.5 w-3.5" />
-            </Button>
-          )}
-          {onRename && (
-            <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.rename')}
-              disabled={!selectedEntry || mutationsDisabled} onClick={startRename}>
-              <Pencil className="h-3.5 w-3.5" />
-            </Button>
-          )}
-          {onChmod && (
-            <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.chmod')}
-              disabled={!selectedEntry || mutationsDisabled}
-              onClick={() => { if (selectedEntry) { setChmodPath(selectedEntry.path); setChmodValue('755') } }}>
-              <Shield className="h-3.5 w-3.5" />
-            </Button>
-          )}
-          {(onDelete || onDeletePaths) && (
-            <Button variant="ghost" size="sm" className={cn(iconButton, 'hover:text-[var(--workspace-status-bad)]')} title={t('sftpPane.delete')}
-              disabled={selectedPaths.size === 0 || mutationsDisabled}
-              onClick={() => {
-                if (onDeletePaths) onDeletePaths([...selectedPaths])
-                else for (const p of selectedPaths) onDelete?.(p)
-              }}>
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          )}
-          {!hasActions && (
+          {windowControls ? (
+            <>
+              {hasActions && <Button variant="ghost" size="sm" className={iconButton} title={t('sftpPane.actions')}
+                aria-label={t('sftpPane.actions')} aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+                <Ellipsis />
+              </Button>}
+              <Button variant="ghost" size="sm" className={iconButton} title={windowControls.label}
+                aria-label={windowControls.label} disabled={!windowControls.enabled} onClick={windowControls.transfer}>
+                {windowControls.icon}
+              </Button>
+            </>
+          ) : actions}
+          {!hasActions && !windowControls && (
             <span className="ml-1 shrink-0 text-[11px] text-[var(--workspace-text-subtle)]">{entries.length} items</span>
           )}
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-1.5">
+      {windowControls && hasActions && toolsOpen && (
+        <div className="os-file-actions" role="group" aria-label={t('sftpPane.actions')}>
+          {actions}
+        </div>
+      )}
+      <div className="sftp-path flex items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-1.5">
+        {windowControls && goUp}
         <input
+          aria-label={t('sftpPane.path')}
           type="text"
           value={currentDir}
           onChange={(e) => onDirChange(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') onRefresh() }}
           className="min-w-0 flex-1 truncate rounded-md bg-transparent px-1 py-1 font-mono text-xs text-[var(--workspace-text-muted)] outline-none focus:bg-[var(--workspace-surface-800)] focus:text-[var(--workspace-text-strong)] focus:ring-1 focus:ring-[hsl(var(--primary)/0.4)]"
         />
-        <label className="flex w-28 shrink-0 items-center gap-1.5 rounded-md bg-[var(--workspace-surface-800)] px-2 py-1 sm:w-36">
+        <label data-filtered={!!filter || undefined} className="flex w-28 shrink-0 items-center gap-1.5 rounded-md bg-[var(--workspace-surface-800)] px-2 py-1 sm:w-36">
           <Filter className="h-3 w-3 shrink-0 text-[var(--workspace-text-subtle)]" />
           <input
             type="text"
+            aria-label={t('sftpPane.filter')}
             value={filter}
             onChange={(e) => onFilterChange(e.target.value)}
             placeholder={t('sftpPane.filter')}
             className="min-w-0 flex-1 bg-transparent text-xs text-[var(--workspace-text-strong)] outline-none placeholder:text-[var(--workspace-text-subtle)]"
           />
         </label>
-        {selectedPaths.size > 0 && (
+        {!windowControls && selectedPaths.size > 0 && (
           <span className="shrink-0 text-xs font-medium text-[var(--workspace-text-strong)]">{t('sftpPane.selected', { n: selectedPaths.size })}</span>
         )}
       </div>
 
-      <div className="flex items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2 text-xs font-medium text-[var(--workspace-text-subtle)]">
+      <div className="sftp-fields flex items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2 text-xs font-medium text-[var(--workspace-text-subtle)]">
         <input
           type="checkbox"
-          checked={filtered.length > 0 && selectedPaths.size === filtered.length}
-          onChange={() => { if (selectedPaths.size === filtered.length) onClearSelection(); else onSelectAll() }}
+          aria-label={t('sftpPane.selectAll')}
+          checked={allVisibleSelected}
+          disabled={filtered.length === 0}
+          onChange={() => { if (allVisibleSelected) onClearSelection(); else onSelectAll(filtered.map(entry => entry.path)) }}
           className="h-3 w-3 shrink-0 accent-[hsl(var(--primary))]"
         />
         <span className="min-w-0 flex-1">{t('sftpPane.name')}</span>
@@ -269,7 +310,7 @@ export function FilePane({
           loadingSkeleton
         ) : (
           <>
-            {canGoUp && (
+            {canGoUp && !windowControls && (
               <button type="button" onClick={onGoUp} title={c.parentDir}
                 className="flex w-full items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2 text-left text-xs text-[var(--workspace-text-muted)] transition-colors hover:bg-[var(--workspace-surface-800)] md:py-1.5">
                 <span className="h-3 w-3 shrink-0" />
@@ -282,8 +323,9 @@ export function FilePane({
             ) : filtered.map((entry) => (
               <div
                 key={entry.path}
+                data-selected={selectedPaths.has(entry.path) || undefined}
                 className={cn(
-                  'flex items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2.5 text-xs transition-colors md:py-1.5',
+                  'sftp-entry flex items-center gap-2 border-b border-[color:var(--workspace-border-soft)] px-3 py-2.5 text-xs transition-colors md:py-1.5',
                   selectionMode && 'min-h-[48px] gap-3 text-sm',
                   selectedPaths.has(entry.path)
                     ? 'bg-[var(--workspace-surface-row-selected)] shadow-[inset_3px_0_0_hsl(var(--primary))]'
@@ -292,6 +334,7 @@ export function FilePane({
               >
                 <input
                   type="checkbox"
+                  aria-label={entry.fileName}
                   checked={selectedPaths.has(entry.path)}
                   onChange={() => onToggleSelect(entry.path)}
                   className="h-4 w-4 shrink-0 accent-[hsl(var(--primary))] md:h-3 md:w-3"
@@ -308,6 +351,7 @@ export function FilePane({
                 ) : (
                   <button
                     type="button"
+                    title={entry.fileName}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                     onClick={() => {
                       if (entry.isDir && !selectionMode && window.matchMedia('(max-width: 767px)').matches) {
@@ -318,7 +362,9 @@ export function FilePane({
                     }}
                     onDoubleClick={() => { if (entry.isDir && !selectionMode) onEnterDir(entry.path) }}
                   >
-                    <FileTypeIcon fileName={entry.fileName} isDir={entry.isDir} isSymlink={entry.isSymlink} linkBroken={entry.linkBroken} />
+                    {windowControls && !entry.isSymlink && !entry.linkBroken
+                      ? <DirectoryGlyph entry={entry} />
+                      : <FileTypeIcon fileName={entry.fileName} isDir={entry.isDir} isSymlink={entry.isSymlink} linkBroken={entry.linkBroken} />}
                     <span className={cn('truncate', entry.linkBroken ? 'text-[var(--workspace-text-muted)] line-through decoration-[var(--workspace-status-bad)]' : 'text-[var(--workspace-text-strong)]')}>{entry.fileName}</span>
                     {entry.isSymlink && entry.linkTarget && <span className="min-w-0 shrink truncate text-[var(--workspace-text-subtle)]" title={entry.linkBroken ? `${entry.linkTarget} (${t('sftpPane.linkBroken')})` : entry.linkTarget}>
                       → {entry.linkTarget}{entry.linkBroken && <span className="ml-1 text-[var(--workspace-status-bad)]">({t('sftpPane.linkBroken')})</span>}
@@ -339,6 +385,20 @@ export function FilePane({
         </div>
       )}
       </div>
+      {windowControls && (
+        <footer>
+          <span className="truncate">{loading || placeholder ? '—' : t('sftpPane.itemCount', { n: filtered.length })}
+            {selectedPaths.size > 0 && ' · ' + t('sftpPane.selected', { n: selectedPaths.size })}
+          </span>
+          <span className="truncate">{windowControls.footer}</span>
+        </footer>
+      )}
     </div>
   )
+}
+
+function DirectoryGlyph({ entry }: { entry: UnifiedEntry }) {
+  if (entry.isDir) return <Folder className="shrink-0 fill-[#71bdff] text-[#4ba5fb]" />
+  const Icon = /\.(html?|[cm]?[jt]sx?|json|py|sh|rs|go|vue|yaml|toml)$/i.test(entry.fileName) ? FileCode2 : FileText
+  return <Icon className="shrink-0" />
 }

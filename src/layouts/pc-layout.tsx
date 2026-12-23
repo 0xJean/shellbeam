@@ -1329,6 +1329,7 @@ export function PcLayout() {
                               setShowQuickConnect(false)
                               app.setPcSidebarNav(page)
                             }}
+                            sessionStatus={tab.status}
                             sessionConnectionKey={sessionInfo?.connectionKey}
                             sessionVaultId={sessionInfo?.vaultId}
                             activeVaultId={vault.activeVaultId}

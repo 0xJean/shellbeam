@@ -1,4 +1,4 @@
-import type { HostOpsHealthState } from '@/lib/host-ops-view'
+import type { HostOpsHealthState, HostOpsView } from '@/lib/host-ops-view'
 import type { WorkspaceInventory } from '@/lib/workspace-inventory'
 
 /** Status dot colour for a provider health state: green online, amber stale, red unreachable. */
@@ -34,4 +34,19 @@ export function serviceRows(inventory: WorkspaceInventory | undefined): ServiceR
   ]
   const rank: Record<ServiceTone, number> = { bad: 0, warn: 1, ok: 2 }
   return rows.sort((a, b) => rank[a.tone] - rank[b.tone])
+}
+
+export function currentWorkspaceMetrics(selected: HostOpsView | null, now: number) {
+  const freshness = selected?.health.freshness
+  // Resource recommendations must describe the same observation as the main
+  // cards. Asset refreshes and other providers' samples cannot renew its TTL.
+  const sampledAt = freshness?.sampledAt
+  const expiresAt = freshness?.expiresAt
+  const ttlMs = freshness?.ttlMs
+  return selected?.health.state === 'online' && selected.metrics && freshness && !freshness.stale
+    && typeof sampledAt === 'number' && Number.isFinite(sampledAt) && sampledAt > 0 && sampledAt <= now
+    && selected.metrics.sampledAt === sampledAt
+    && typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+    && typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs >= 0
+    && now <= Math.min(expiresAt, sampledAt + ttlMs) ? selected.metrics : null
 }
