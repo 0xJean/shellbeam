@@ -12,6 +12,7 @@ interface WorkspaceFileTransferAppProps {
   selectedHostId?: string | null
   selectedHostAddress?: string | null
   vaultId?: string
+  transferTitle?: HTMLDivElement | null
   hosts: HostProfile[]
   resolveAuthSecret: (host: HostProfile) => Promise<string>
   presentation?: 'panel' | 'window' | 'mobile'
@@ -21,6 +22,7 @@ export function WorkspaceFileTransferApp({
   selectedHostId = null,
   selectedHostAddress = null,
   vaultId,
+  transferTitle,
   hosts,
   resolveAuthSecret,
   presentation = 'panel',
@@ -58,13 +60,14 @@ export function WorkspaceFileTransferApp({
       )}
       <div
         className={
-          isEmbedded
+          transferTitle !== undefined ? 'relative min-h-0 flex-1 overflow-hidden' : isEmbedded
             ? 'relative min-h-0 flex-1 overflow-hidden rounded-[24px] border border-border/60 bg-background/92'
             : 'relative min-h-[30rem] overflow-hidden rounded-[28px] border border-border/60 bg-card/70 p-3'
         }
       >
         <Suspense fallback={<FileTransferPaneFallback className={paneClassName} label={t('workspace.fileTransfer.loading')} />}>
           <SftpDualPane
+            transferTitle={transferTitle}
             className={paneClassName}
             hosts={hosts}
             selectedHostId={activeHostId}

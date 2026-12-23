@@ -1,0 +1,376 @@
+/* The working area is the desktop itself, not the surrounding terminal or side panels. */
+.os-aurora {
+  background:
+    radial-gradient(ellipse 27% 32% at 99% -6%, #a2e3dd 2%, #78a7ee 37%, transparent 87%),
+    radial-gradient(ellipse 59% 28% at 16% 0, #148ca9 0, transparent 92%),
+    radial-gradient(ellipse 42% 53% at 100% 40%, #ff4596 0, #ef4fcdba 35%, transparent 70%),
+    radial-gradient(ellipse 78% 47% at 13% 49%, #55e2e7 0, #73a0fa 50%, transparent 85%),
+    radial-gradient(ellipse 60% 60% at 71% 76%, #b653ac 0, transparent 87%),
+    linear-gradient(130deg, #07375b, #155183 23%, #38498a 38%, #77358b 55%, #486fdd 80%);
+}
+.ds-wall.os-aurora:after { background: none; }
+.dark .ds-wall.os-aurora:after { background: #09123036; }
+.workspace-desktop .os-bar { background: #0e193637; }
+.os-surface {
+  --os-left: 196px;
+  --os-top: clamp(10px, 2.4cqh, 26px);
+  --os-inset: clamp(14px, 2.4cqw, 56px);
+  --os-aside: clamp(228px, 16.8cqw, 294px);
+  --os-gap: clamp(14px, 1.7cqw, 32px);
+  --os-right: calc(var(--os-inset) + var(--os-aside) + var(--os-gap));
+  --os-window-width: calc(100% - var(--os-left) - var(--os-right));
+  --os-window-height: calc(100% - var(--os-top) * 2);
+}
+.os-surface[data-home] { --os-aside: clamp(288px, 21cqw, 336px); }
+.os-surface .os-icons {
+  inset: var(--os-top) auto var(--os-top) 8px;
+  width: calc(var(--os-left) - 16px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(7, minmax(70px, 1fr));
+  grid-auto-rows: minmax(70px, 1fr);
+}
+.os-icons button .ds-badge { width: clamp(36px, 5.8cqh, 52px); }
+.os-icons b { text-shadow: 0 1px 4px #051232, 0 0 7px #0a164bbd; }
+.os-widgets {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 2cqh, 20px);
+  top: var(--os-top);
+  right: var(--os-inset);
+  width: var(--os-aside);
+  max-height: calc(100% - 2 * var(--os-top));
+  overflow-y: auto;
+  scrollbar-width: none;
+  color: white;
+  font-size: clamp(13px, .94cqw, 15px);
+  font-variant-numeric: tabular-nums;
+}
+.os-widgets[hidden] { display: none; }
+.os-widgets > * { flex: none; }
+.os-widgets .os-glass, .os-widgets .sb-card {
+  padding: clamp(15px, 2.4cqh, 23px) clamp(15px, 1.35cqw, 24px);
+  border: 1px solid #ffffff50;
+  border-radius: clamp(17px, 1.4cqw, 24px);
+  background: linear-gradient(115deg, #2b3a7880, #1619428a);
+  -webkit-backdrop-filter: blur(30px) saturate(1.18);
+  backdrop-filter: blur(30px) saturate(1.18);
+  box-shadow: inset 0 1px 2px #ffffff2e;
+}
+.os-widgets .os-readings {
+  background: linear-gradient(160deg, #293f7687, #632c78a8 48%, #353981eb 79%, #262b6df2);
+}
+.os-widgets .sb-card {
+  --workspace-text-strong: white;
+  --workspace-text-muted: #eef2ff;
+  --workspace-surface-800: #ffffff1f;
+  --workspace-border-soft: #ffffff29;
+  padding-block: 14px;
+  color: white;
+}
+.os-identity, .os-readings {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 2.5cqh, 24px);
+}
+.os-surface[data-home] :is(.os-widgets, .os-identity, .os-readings) { gap: clamp(10px, 1.65cqh, 18px); }
+.os-surface[data-home] .os-glass { padding-block: clamp(12px, 1.8cqh, 18px); }
+.os-identity h2 { font-size: 1.1em; }
+.os-system {
+  display: grid;
+  place-items: center;
+  width: 2.9em;
+  height: 2.9em;
+  flex: none;
+  border-radius: 28%;
+  background: #fff;
+  color: #42587c;
+}
+.os-readings .os-track {
+  height: 6px;
+  border-radius: 6px;
+  background: #ffffff36;
+  margin-top: 8px;
+}
+.os-track i { display: block; height: 100%; border-radius: inherit; }
+.os-history svg { width: 100%; height: 100%; }
+.os-history { width: 100%; height: clamp(30px, 5cqh, 54px); margin-top: 6px; }
+.os-widgets .os-assistant {
+  background: linear-gradient(120deg, #323f81d9, #151e50de);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: clamp(13px, 2cqh, 22px);
+  font-size: 1.12em;
+  font-weight: 600;
+}
+.os-widgets .os-assistant:hover { background: #5662a595; }
+.os-widgets button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+
+/* Keep launch targets in the original saved order, with the full surface available for tiling. */
+@container workspace (max-width: 1160px) {
+  .os-surface:not([data-home]) { --os-left: 96px; --os-inset: 16px; }
+  .os-surface:not([data-home]) .os-icons { grid-template-columns: minmax(0, 1fr); }
+}
+@container workspace (max-width: 1080px) {
+  .os-surface:not([data-home]) { --os-right: 16px; }
+  .os-surface:not([data-home]) .os-widgets { display: none; }
+  .os-time { left: 41%; }
+}
+@container workspace (max-width: 820px) {
+  .os-surface { --os-left: 170px; }
+  .os-surface:not([data-home]) { --os-left: 10px; --os-right: 10px; }
+  .os-surface:not([data-home]) .os-icons { display: none; }
+}
+@container workspace (max-width: 500px) {
+  .os-surface[data-home] { --os-left: 98px; --os-aside: calc(100% - 120px); }
+  .os-surface[data-home] .os-icons { grid-template-columns: minmax(0, 1fr); }
+}
+@container workspace (max-height: 720px) {
+  .os-widgets, .os-identity, .os-readings { gap: 11px; }
+  .os-widgets .os-glass { padding-block: 13px; }
+  .os-surface .os-icons { grid-template-rows: repeat(7, minmax(60px, 1fr)); grid-auto-rows: minmax(60px, 1fr); }
+  .os-surface .os-icons button { gap: 1px; }
+}
+
+/* A translucent frame and a centred title. Controls keep the full drag exclusion area. */
+.os-window {
+  --os-panel: linear-gradient(125deg, #f4fbfff7, #f8f7fff5);
+  --os-line: #2534551a;
+  --os-quiet: #627088;
+  --os-ink: #192443;
+  --os-blue: #436bfc;
+  --os-selection: #537efa1a;
+  --os-field: #5267870d;
+  border-radius: clamp(16px, 1.4cqw, 24px);
+  background: var(--os-panel);
+  backdrop-filter: blur(32px) saturate(.85);
+  box-shadow: 0 24px 64px -10px #0d143c55, 0 0 0 1px #ffffffa3;
+}
+.dark .os-window {
+  --os-panel: linear-gradient(125deg, #121f33f5, #15192cf5);
+  --os-line: #cad9ff21;
+  --os-quiet: #a9b7ce;
+  --os-ink: #ebf1ff;
+  --os-blue: #89b7ff;
+  --os-selection: #6693ff30;
+  --os-field: #c4dbff0d;
+  box-shadow: 0 24px 64px -10px #04082080, 0 0 0 1px #ffffff45;
+}
+.os-window [data-caption] {
+  background: var(--os-field);
+  border-color: var(--os-line);
+  height: clamp(42px, 8.8cqh, 62px);
+  flex: none;
+  padding-inline: clamp(14px, 2cqw, 23px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.os-window [data-caption] > b {
+  font-size: clamp(14px, 1.5cqw, 17px);
+  color: var(--os-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34cqw;
+}
+.os-window-host { max-width: 100%; justify-self: end; color: var(--os-quiet); }
+.os-window [data-caption] .os-transfer-target {
+  position: relative;
+  width: min(172px, 100%);
+  justify-self: end;
+  min-width: 0;
+  cursor: auto;
+  letter-spacing: normal;
+}
+.os-transfer-target select.app-select {
+  padding-left: 28px;
+  height: 32px;
+  font-size: 14px;
+  background-color: color-mix(in srgb, var(--workspace-surface-900) 62%, transparent);
+  color: var(--os-ink);
+  border: 1px solid var(--os-line);
+  border-radius: 13px;
+}
+.os-transfer-target .os-link-state {
+  pointer-events: none;
+  position: absolute;
+  top: calc(50% - 4px);
+  left: 12px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--os-quiet);
+}
+.os-transfer-target .os-link-state[data-connected] { background: #1dcda5; }
+@container desktop (max-width: 420px) {
+  .os-window [data-caption] { padding-inline: 10px; grid-template-columns: auto minmax(0, 1fr) minmax(80px, 41%); }
+  .os-window [data-caption] > .os-controls { gap: 6px; }
+  .os-window [data-caption] > .os-controls button { width: 12px; height: 12px; }
+}
+
+/* Dock tiles */
+.os-deck .os-dock {
+  --gap: clamp(4px, 1cqw, 17px);
+  gap: var(--gap);
+  border-radius: clamp(17px, 1.85cqw, 32px);
+  padding: clamp(7px, 1.45cqh, 15px) clamp(10px, 1.24cqw, 22px) clamp(12px, 1.9cqh, 19px);
+}
+.os-deck .os-dock button > span {
+  width: min(62px, 7cqh, (100cqw - 85px) / var(--dock-count) - var(--gap));
+}
+.os-dock button[aria-pressed='true']::after { width: 5px; height: 5px; bottom: -9px; }
+.os-dock .ds-badge { border-radius: 25%; }
+.os-dock .ds-badge > svg:not(.os-glyph) { width: 54%; height: 54%; stroke-width: 2; }
+.os-dock .ds-badge[data-art='fileTransfer'] { --icon: #36b6ff; }
+.os-dock .ds-badge[data-art='charts'] { background: linear-gradient(#40d3b1, #08b99b); }
+.os-dock .ds-badge[data-art='services'] { background: linear-gradient(#ffb486, #ff8d4c); }
+.os-dock .ds-badge[data-art='logs'] { --icon: #8291a8; }
+.os-dock .ds-badge[data-art='docker'] { --icon: #287cfa; }
+.os-dock .ds-badge[data-art='launcher'] { --icon: #8c7cfb; }
+.os-dock .ds-badge[data-art='assistant'] { --icon: #bf55fd; }
+.os-dock .ds-badge[data-art='settings'] { --icon: #707c9a; }
+
+/* File transfer. Each directory adapts to its own width, including a manually moved splitter. */
+.os-window .sftp-browser.os-transfer {
+  padding: 0;
+  gap: 0;
+  --workspace-text-strong: var(--os-ink);
+  --workspace-text-muted: var(--os-quiet);
+  --workspace-text-subtle: var(--os-quiet);
+}
+.os-transfer .sftp-columns { font-variant-numeric: tabular-nums; }
+.os-transfer [role='separator']:not(:hover, :focus-visible, [data-dragging='true']) > span { background: var(--os-line); }
+.os-directory {
+  container: directory / inline-size;
+  --inset: clamp(12px, 3.65cqw, 22px);
+}
+.os-directory .sftp-tools {
+  min-height: clamp(44px, 8.5cqh, 60px);
+  padding: 0 var(--inset);
+  border: 0;
+  flex: none;
+  color: var(--os-ink);
+}
+.os-directory .sftp-tools > span:first-child { color: var(--os-blue); }
+.os-directory .sftp-tools > span:first-child svg { width: 20px; height: 20px; }
+.os-directory .sftp-tools > span:nth-child(2) { font-size: clamp(14px, 3cqw, 16px); }
+.os-directory .sftp-tools button, .os-file-actions button, .os-directory .sftp-path button {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+.os-directory .sftp-tools button svg, .os-directory .sftp-path button svg { width: 17px; height: 17px; }
+.os-directory .sftp-tools button:enabled:last-child { color: var(--os-blue); }
+.os-file-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 0 var(--inset) 6px;
+}
+.os-directory .sftp-path {
+  margin: 0 var(--inset);
+  background: var(--os-field);
+  min-height: clamp(34px, 5.8cqh, 42px);
+  border-radius: 11px;
+  border: 1px solid var(--os-line);
+  gap: 3px;
+  padding: 0 4px;
+  flex: none;
+}
+.os-directory .sftp-path > input {
+  font-size: clamp(12px, 2.7cqw, 14px);
+  background: none;
+  box-shadow: none;
+}
+.os-directory .sftp-path:focus-within { border-color: var(--os-blue); }
+.os-directory .sftp-path label {
+  position: relative;
+  background: transparent;
+  width: 29px;
+  height: 28px;
+  padding: 0 7px;
+  color: var(--os-quiet);
+}
+.os-directory .sftp-path label svg { width: 15px; height: 15px; }
+.os-directory .sftp-path label input { position: absolute; left: 0; width: 100%; height: 100%; padding-left: 29px; cursor: pointer; }
+.os-directory .sftp-path label:is(:focus-within, [data-filtered]) { width: min(45%, 155px); background: var(--os-field); }
+.os-directory .sftp-path label:is(:focus-within, [data-filtered]) input { cursor: text; padding-right: 5px; }
+.os-directory .sftp-fields, .os-directory .sftp-entry {
+  position: relative;
+  min-height: clamp(34px, 6.5cqh, 46px);
+  margin-inline: calc(var(--inset) * .64);
+  padding: 4px max(16px, var(--inset) * .8);
+  border-color: var(--os-line);
+  color: var(--os-quiet);
+  font-size: clamp(12px, 2.6cqw, 14px);
+  flex: none;
+}
+.os-directory .sftp-fields { min-height: clamp(31px, 5.7cqh, 41px); }
+.os-directory .sftp-entry {
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.os-directory .sftp-entry > button { font-size: clamp(13px, 2.8cqw, 15px); }
+.os-directory .sftp-entry > button > svg { width: 18px; height: 18px; stroke-width: 1.9; }
+.os-directory .sftp-entry:hover { background: var(--os-field); }
+.os-directory .sftp-entry[data-selected] { background: var(--os-selection); }
+.os-directory .sftp-entry[data-selected] > button > span:first-of-type { color: var(--os-blue); }
+.os-directory :is(.sftp-entry,.sftp-fields) > span:nth-last-child(2) {
+  width: 18%;
+  font-family: inherit;
+  text-align: left;
+}
+.os-directory :is(.sftp-entry,.sftp-fields) > span:last-child { width: 26%; }
+.os-directory :is(.sftp-entry, .sftp-fields) > input[type='checkbox'] {
+  position: absolute;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  opacity: 0;
+  cursor: pointer;
+}
+.os-directory :is(.sftp-entry,.sftp-fields):is(:hover,:focus-within) > input[type='checkbox'] { opacity: 1; }
+.os-directory > footer, .os-queue > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 calc(var(--inset, 20px) * 1.25);
+  min-height: clamp(34px, 6.4cqh, 46px);
+  color: var(--os-quiet);
+  font-size: clamp(12px, 2.65cqw, 14px);
+  gap: 10px;
+  border-top: 1px solid var(--os-line);
+  background: var(--os-field);
+  flex: none;
+}
+.os-queue { flex: none; }
+.os-queue > button {
+  width: 100%;
+  min-height: clamp(42px, 8.25cqh, 60px);
+  background: color-mix(in srgb, var(--os-field) 65%, var(--os-line));
+}
+.os-queue > button:hover { background: var(--os-selection); }
+.os-queue > button b { color: var(--os-ink); }
+.os-queue svg[data-state='done'] { color: #1ac9a3; }
+.os-queue svg[data-state='failed'] { color: var(--workspace-status-bad); }
+.os-queue .sb-card { max-height: 34cqh; overflow: auto; border-radius: 0; }
+@container directory (max-width: 435px) {
+  .os-directory :is(.sftp-entry, .sftp-fields) > span:last-child { display: none; }
+  .os-directory :is(.sftp-entry, .sftp-fields) > span:nth-last-child(2) { width: 65px; text-align: right; }
+}
+@container directory (max-width: 278px) {
+  .os-directory :is(.sftp-entry, .sftp-fields) > span:nth-last-child(2),
+  .os-directory .sftp-tools > span:first-child { display: none; }
+  .os-directory .sftp-tools { gap: 2px; padding-inline: 6px; }
+  .os-directory .sftp-tools button { width: 26px; }
+}
+
+@container desktop (max-height: 480px) {
+  .os-directory .sftp-tools { min-height: 38px; }
+  .os-directory .sftp-fields, .os-directory > footer { min-height: 28px; }
+}

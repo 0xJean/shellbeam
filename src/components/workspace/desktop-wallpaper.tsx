@@ -1,7 +1,9 @@
+import { DesktopAurora } from './desktop-aurora'
 import { memo, useId } from 'react'
 export const DesktopWallpaper = memo(function DesktopWallpaper({ wall }: { wall: number }) {
   const id = useId(),
     paint = (k: string) => 'url(#' + id + k + ')'
+  if (wall === 0) return <DesktopAurora />
   return (
     <div className="ds-wall" data-wall={wall} aria-hidden="true">
       <svg viewBox="0 0 1600 920" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" fill="none">

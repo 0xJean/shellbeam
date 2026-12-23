@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { serviceRows } from './workspace-overview-display'
+import type { HostOpsView } from './host-ops-view'
+import { currentWorkspaceMetrics, serviceRows } from './workspace-overview-display'
 import type { WorkspaceInventory } from '@/lib/workspace-inventory'
 
 const inventory = (services: WorkspaceInventory['services'], containers: WorkspaceInventory['containers']) => ({ services, containers } as WorkspaceInventory)
@@ -17,5 +18,19 @@ describe('workspace overview services card rows', () => {
 
   it('is empty before the first asset scan', () => {
     expect(serviceRows(undefined)).toEqual([])
+  })
+})
+
+describe('desktop metrics freshness', () => {
+  it('never uses stale, future, or mismatched samples as live widget values', () => {
+    const view = {
+      health: { state: 'online', freshness: { sampledAt: 100, expiresAt: 160, ttlMs: 50, stale: false } },
+      metrics: { sampledAt: 100, cpuPercent: 0 },
+    } as HostOpsView
+    expect(currentWorkspaceMetrics(view, 100)).toBe(view.metrics)
+    expect(currentWorkspaceMetrics(view, 99)).toBeNull()
+    expect(currentWorkspaceMetrics(view, 151)).toBeNull()
+    expect(currentWorkspaceMetrics({ ...view, health: { ...view.health, state: 'stale' } }, 120)).toBeNull()
+    expect(currentWorkspaceMetrics({ ...view, metrics: { ...view.metrics!, sampledAt: 99 } }, 120)).toBeNull()
   })
 })

@@ -21,6 +21,25 @@ describe('sftp transfer queue', () => {
     expect(onClear).toHaveBeenCalledOnce()
   })
 
+  it('only shows completion for an actual completed transfer and retains details when collapsed', () => {
+    const clear = vi.fn()
+    const view = render(<SftpTransferQueue collapsible items={[]} onClearFinished={clear} />)
+    const toggle = screen.getByRole('button', { name: '传输队列' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('sftpPane.transferComplete')).not.toBeInTheDocument()
+    const item = { id: 'id', direction: 'upload' as const, fileName: 'example.json', route: 'host:/srv' }
+    view.rerender(<SftpTransferQueue collapsible items={[{ ...item, state: 'failed' }]} onClearFinished={clear} />)
+    expect(toggle).toHaveTextContent('失败')
+    expect(screen.queryByText('sftpPane.transferComplete')).not.toBeInTheDocument()
+    view.rerender(<SftpTransferQueue collapsible items={[{ ...item, state: 'done' }]} onClearFinished={clear} />)
+    expect(toggle).toHaveTextContent('sftpPane.transferComplete')
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('sftp-transfer-item')).toHaveTextContent('example.json')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveTextContent('example.json')
+    expect(clear).not.toHaveBeenCalled()
+  })
+
   it('disables clearing when nothing has finished', () => {
     render(<SftpTransferQueue onClearFinished={() => {}} items={[]} />)
     expect(screen.getByText('还没有传输任务')).toBeVisible()

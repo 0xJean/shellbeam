@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { hostConnectionKey, type HostProfile } from '@/lib/hosts'
+import { TERMINAL_AI_TOGGLE_EVENT } from '@/lib/terminal-events'
 import { WORKSPACE_APPS } from '@/lib/workspace'
 import { WorkspaceShell } from './workspace-shell'
 
@@ -66,6 +67,7 @@ describe('workspace shell', () => {
       <WorkspaceShell
         sessionId={sessionId}
         mobile={false}
+        sessionStatus="connected"
         hostName="Production API"
         hostAddress="10.0.0.15"
         activeApp="overview"
@@ -80,6 +82,56 @@ describe('workspace shell', () => {
     expect(screen.getByTestId('workspace-desktop-metrics')).toBeInTheDocument()
     expect(screen.getByTestId('workspace-desktop-host-status')).toHaveTextContent('Production API · Connected')
     expect(screen.getAllByText('Production API').length).toBeGreaterThan(0)
+  })
+
+  it('keeps all saved desktop shortcuts and drag ordering across window changes and reopening', () => {
+    const key = 'shellbeam.workspace.icon-order'
+    const props = { sessionId, mobile: false, hostName: 'Web', hostAddress: 'example.test', onSelectApp: vi.fn() }
+    const icons = () => within(screen.getByTestId('workspace-desktop-rail')).getAllByRole('button')
+    localStorage.setItem(key, JSON.stringify(['logs', 'fileTransfer', 'logs']))
+    try {
+      const first = render(<WorkspaceShell {...props} activeApp="overview" />)
+      expect(icons().slice(0, 2).map(icon => icon.dataset.app)).toEqual(['logs', 'fileTransfer'])
+      expect(icons()).toHaveLength(WORKSPACE_APPS.length - 1)
+      const dataTransfer = { setData: vi.fn(), getData: () => 'fileTransfer' }
+      fireEvent.dragStart(icons()[1], { dataTransfer })
+      expect(dataTransfer.setData).toHaveBeenCalledWith('text/sb-icon', 'fileTransfer')
+      fireEvent.drop(icons()[0], { dataTransfer })
+      expect(props.onSelectApp).not.toHaveBeenCalled()
+      first.rerender(<WorkspaceShell {...props} activeApp="fileTransfer" />)
+      expect(icons()[0]).toHaveAttribute('data-app', 'fileTransfer')
+      first.unmount()
+      render(<WorkspaceShell {...props} activeApp="overview" />)
+      expect(icons().slice(0, 2).map(icon => icon.dataset.app)).toEqual(['fileTransfer', 'logs'])
+      fireEvent.doubleClick(icons()[0])
+      expect(props.onSelectApp).toHaveBeenCalledExactlyOnceWith('fileTransfer')
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+
+  it('uses the current session for assistant and chart shortcuts, and suppresses them on vault mismatch', () => {
+    const props = { sessionId, mobile: false, hostName: 'Web', hostAddress: 'example.test', activeVaultId: 'v1', sessionVaultId: 'v1', onSelectApp: vi.fn() }
+    const listener = vi.fn()
+    window.addEventListener(TERMINAL_AI_TOGGLE_EVENT, listener)
+    try {
+      const view = render(<WorkspaceShell {...props} activeApp="fileTransfer" sessionStatus="closed" />)
+      expect(screen.getByTestId('workspace-desktop-host-status')).toHaveTextContent('Disconnected')
+      const metrics = screen.getByTestId('workspace-desktop-metrics')
+      expect(metrics).not.toHaveTextContent('%')
+      fireEvent.click(within(metrics).getByRole('button', { name: 'Details' }))
+      expect(props.onSelectApp).toHaveBeenCalledExactlyOnceWith('charts')
+      const assistants = screen.getAllByRole('button', { name: /ai assistant/i })
+      expect(assistants).toHaveLength(2)
+      assistants.forEach(button => fireEvent.click(button))
+      expect(listener).toHaveBeenCalledTimes(2)
+      for (const [event] of listener.mock.calls) expect(event.detail).toEqual({ sessionId })
+      view.rerender(<WorkspaceShell {...props} activeApp="fileTransfer" activeVaultId="v2" />)
+      expect(screen.queryByTestId('workspace-desktop-metrics')).toBeNull()
+      expect(screen.queryByRole('button', { name: /ai assistant/i })).toBeNull()
+    } finally {
+      window.removeEventListener(TERMINAL_AI_TOGGLE_EVENT, listener)
+    }
   })
 
   it('keeps background windows mounted and lets the taskbar minimize, restore and maximize them', () => {

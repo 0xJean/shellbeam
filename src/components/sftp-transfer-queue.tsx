@@ -1,4 +1,5 @@
-import { ArrowDownToLine, ArrowUpFromLine, CircleCheck, CircleX, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronDown, ChevronUp, ListOrdered, ArrowDownToLine, ArrowUpFromLine, CircleCheck, CircleX, Loader2 } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { fill } from '@/lib/locales/probe-install'
 import { sftpCopyFor } from '@/lib/locales/workspace-extras'
@@ -6,17 +7,19 @@ import { formatBytes, summarizeTransfers, transferPercent, type SftpTransferItem
 import { cn } from '@/lib/utils'
 
 interface SftpTransferQueueProps {
+  collapsible?: boolean
   items: SftpTransferItem[]
   onClearFinished: () => void
 }
 
-export function SftpTransferQueue({ items, onClearFinished }: SftpTransferQueueProps) {
-  const { locale } = useT()
+export function SftpTransferQueue({ items, onClearFinished, collapsible }: SftpTransferQueueProps) {
+  const { locale, t } = useT()
+  const [expanded, setExpanded] = useState(false)
   const c = sftpCopyFor(locale)
   const summary = summarizeTransfers(items)
   const finished = items.length - summary.active
 
-  return (
+  const queue = (
     <section data-testid="sftp-transfer-queue" aria-label={c.queue} className="sb-card shrink-0 px-4 py-3">
       <header className="flex items-center gap-3">
         <h2 className="text-[13px] font-semibold text-[var(--workspace-text-strong)]">{c.queue}</h2>
@@ -38,6 +41,26 @@ export function SftpTransferQueue({ items, onClearFinished }: SftpTransferQueueP
         </ul>
       )}
     </section>
+  )
+  if (!collapsible) return queue
+
+  const current = items.find((item) => item.state === 'running') ?? items.at(-1)
+  const Arrow = expanded ? ChevronDown : ChevronUp
+  const Icon = !current ? ListOrdered : current.state === 'done' ? CircleCheck
+    : current.state === 'failed' || current.state === 'cancelled' ? CircleX : Loader2
+  return (
+    <div className="os-queue">
+      <button type="button" aria-label={c.queue} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Icon size={18} data-state={current?.state} className={cn('shrink-0', Icon === Loader2 && 'animate-spin')} />
+        <span className="flex min-w-0 flex-1 items-baseline gap-2" role="status">
+          {current && <b className="truncate font-semibold" title={current.fileName}>{current.fileName}</b>}
+          <span className="shrink-0">{!current ? c.queueEmpty : current.state === 'done' ? t('sftpPane.transferComplete') : c[current.state]}</span>
+        </span>
+        {summary.failed > 0 && <span className="text-[var(--workspace-status-bad-text)]">{fill(c.summaryFailed, summary)}</span>}
+        <span>{c.queue}</span><Arrow size={16} />
+      </button>
+      {expanded && queue}
+    </div>
   )
 }
 
