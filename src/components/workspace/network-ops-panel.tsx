@@ -84,8 +84,6 @@ export function NetworkOpsPanel({ host, vaultId, resolveAuthSecret, onOpenServic
         <div className="flex flex-wrap items-center gap-1.5">
           <h2 className="mr-1.5 text-xl font-semibold text-[var(--workspace-text-strong)]">{t('workspace.network.title')}</h2>
           <span className={neutralChip} title={`${t('workspace.network.transport')}: ${transport}`}>{transport === 'proxy-jump' ? c.proxyJump : c.direct}</span>
-          {snapshot && <span className={neutralChip} title={t('workspace.network.sampledAt')}>{fill(c.sampled, { time: new Date(snapshot.sampledAt).toLocaleTimeString() })}</span>}
-          <span role="status" className={statusTone}>{loading ? t('workspace.network.loading') : t(`workspace.network.status.${status}`)}</span>
         </div>
         <p className="mt-1 text-xs text-[var(--workspace-text-muted)]">{c.netSubtitle}</p>
       </div>
@@ -96,9 +94,17 @@ export function NetworkOpsPanel({ host, vaultId, resolveAuthSecret, onOpenServic
         <Button type="button" size="sm" disabled={loading} onClick={() => void load()}><RefreshCw className={loading ? 'mr-1 h-4 w-4 animate-spin' : 'mr-1 h-4 w-4'} />{t('workspace.network.refresh')}</Button>
       </div>
     </div>
-    <div role="tablist" aria-label={c.netTabs} className="flex gap-5 border-b border-[color:var(--workspace-border-soft)]">
-      {tabs.map(([key, label]) => <button key={key} data-testid={`network-tab-${key}`} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
-        className={cn('-mb-px border-b-2 pb-2.5 text-[13px] font-medium transition-colors', tab === key ? 'border-primary text-[var(--workspace-text-strong)]' : 'border-transparent text-[var(--workspace-text-muted)] hover:text-[var(--workspace-text-strong)]')}>{label}</button>)}
+    {/* Let snapshot metadata wrap after the tabs. Adding a timestamp to the
+        header could move the terminal action under a pending Health click. */}
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-[color:var(--workspace-border-soft)]">
+      <div role="tablist" aria-label={c.netTabs} className="flex gap-5">
+        {tabs.map(([key, label]) => <button key={key} data-testid={`network-tab-${key}`} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+          className={cn('-mb-px border-b-2 pb-2.5 text-[13px] font-medium transition-colors', tab === key ? 'border-primary text-[var(--workspace-text-strong)]' : 'border-transparent text-[var(--workspace-text-muted)] hover:text-[var(--workspace-text-strong)]')}>{label}</button>)}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 pb-2">
+        {snapshot && <span className={neutralChip} title={t('workspace.network.sampledAt')}>{fill(c.sampled, { time: new Date(snapshot.sampledAt).toLocaleTimeString() })}</span>}
+        <span role="status" className={statusTone}>{loading ? t('workspace.network.loading') : t(`workspace.network.status.${status}`)}</span>
+      </div>
     </div>
     <div role="tabpanel" aria-label={c.tabPorts} hidden={tab !== 'ports'} className="space-y-3">
       {blocked ?? (snapshot && <>

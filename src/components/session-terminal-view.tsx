@@ -382,9 +382,13 @@ export function SessionTerminalView({
       return !(event.ctrlKey && event.key === ' ')
     })
     term.open(containerRef.current)
-    // Activate GPU-accelerated WebGL terminal renderer when available, falling back gracefully on context loss or headless/test envs.
+    // In macOS WebKit, a blank glyph atlas can hide cached ASCII without a
+    // WebGL context-loss event. Keep xterm's DOM renderer there. WKWebView
+    // doesn't include "Safari" in its user agent, and Chromium also says AppleWebKit.
+    const ua = navigator.userAgent
+    const macWebKit = /Macintosh.*AppleWebKit\//.test(ua) && !/Chrom(?:e|ium)\//.test(ua)
     let webglAddon: WebglAddon | null = null
-    if (typeof WebGL2RenderingContext !== 'undefined') {
+    if (!macWebKit && typeof WebGL2RenderingContext !== 'undefined') {
       try {
         const addon = new WebglAddon()
         addon.onContextLoss(() => {
