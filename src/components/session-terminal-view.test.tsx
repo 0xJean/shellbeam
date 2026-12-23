@@ -1,5 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Terminal } from '@xterm/xterm'
+import { WebglAddon } from '@xterm/addon-webgl'
+import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
 import { SessionTerminalView } from './session-terminal-view'
 
 import { TERMINAL_AI_TOGGLE_EVENT } from '@/lib/terminal-events'
@@ -95,6 +99,31 @@ Object.defineProperty(window, 'ResizeObserver', {
 describe('session terminal view', () => {
   beforeEach(() => {
     localStorage.clear()
+  })
+
+  describe('terminal renderer', () => {
+    const macWebKit = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    })
+
+    it.each([
+      ['macOS WKWebView', macWebKit, false],
+      ['macOS Safari', macWebKit + ' Version/18.0 Safari/605.1.15', false],
+      ['macOS Chromium', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36', true],
+      ['Windows WebView2', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/132.0.0.0 Safari/537.36 Edg/132.0.0.0', true],
+    ] as const)('selects a renderer for %s even when WebGL2 is available', (_, userAgent, accelerated) => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent)
+      vi.stubGlobal('WebGL2RenderingContext', class {})
+      const load = vi.spyOn(Terminal.prototype, 'loadAddon')
+      render(<SessionTerminalView sessionId="session-renderer" session={null} hostName="demo" hostAddress="example.test"
+        chunkEmitterRef={{ current: {} }} onSendRaw={() => {}} />)
+      expect(load).toHaveBeenCalledWith(expect.any(FitAddon))
+      expect(load).toHaveBeenCalledWith(expect.any(SearchAddon))
+      expect(load.mock.calls.some(([addon]) => addon instanceof WebglAddon)).toBe(accelerated)
+    })
   })
 
   it('renders workspace toggle without duplicate browser shortcuts in the toolbar', () => {
@@ -264,8 +293,7 @@ describe('session terminal view', () => {
       window.dispatchEvent(new CustomEvent(TERMINAL_AI_TOGGLE_EVENT, { detail: { sessionId: 'session-modes' } }))
     })
 
-    it('shows earlier output again when the terminal is mounted anew', async () => {
-      const { Terminal } = await import('@xterm/xterm')
+    it('shows earlier output again when the terminal is mounted anew', () => {
       const write = vi.spyOn(Terminal.prototype, 'write')
       const chunk = (data: string) => ({ seq: 1, stream: 'stdout', data, timestamp: 0 }) as never
       const chunkEmitterRef = { current: {} as Record<string, () => void> }

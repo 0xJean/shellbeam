@@ -219,6 +219,9 @@
 
   /* Breathing room around terminal text; FitAddon subtracts this padding when sizing. */
   .terminal-surface .xterm .xterm-viewport {
+    /* xterm 6 scrolls in .xterm-scrollable-element. A forced native
+       scrollbar on the empty viewport shows through the outer padding. */
+    overflow-y: auto;
     /* Let the configured terminal theme show through the FitAddon padding. */
     background-color: transparent;
   }
