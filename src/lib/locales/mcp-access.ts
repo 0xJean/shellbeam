@@ -1,5 +1,8 @@
 export const mcpAccessCopy = {
   en: {
+    connection: 'MCP connection', newConnection: 'New token', saveScope: 'Save Vault access',
+    sharedToken: 'This replaces access for the current Vault only. Anyone with the existing token can access all Vaults granted to this connection.',
+
     intro: 'Connect an AI client to the hosts you choose. No server-side installation.',
     running: 'Listening', stopped: 'MCP off', newClient: 'Connect a client',
     steps: ['Choose hosts', 'Set permissions', 'Review & connect'],
@@ -65,16 +68,19 @@ export const mcpAccessCopy = {
     quickPreconfigure: 'Pre-configure',
     quickDisconnect: 'Disconnect',
     quickConfirmDisconnect: 'Confirm',
-    quickSuccessSummary: 'Updated {count} agent config(s). Refresh or restart each Agent session to load ShellBeam tools.',
+    quickSuccessSummary: 'Updated access for {count} agent(s). Refresh or restart each Agent session to load ShellBeam tools.',
     quickNoDetected: 'No local agents detected automatically. Expand below to pre-configure one, or use Custom setup.',
     quickUninstalledSummary: '{count} not detected locally',
-    quickRevokeCleanup: 'Disconnecting also revokes the token and cleans ShellBeam from the agent’s config.',
+    quickRevokeCleanup: 'Sync and disconnect apply to the current Vault. Removing the last grant revokes the shared token and removes the configuration.',
     tabAgents: 'Local Agents',
     tabManual: 'Custom Setup',
     tabClients: 'Authorized',
     tabAudit: 'Activity',
   },
   'zh-CN': {
+    connection: 'MCP 连接', newConnection: '新建令牌', saveScope: '保存当前 Vault 授权',
+    sharedToken: '只更新当前 Vault 的授权。持有原令牌的人可访问此连接下所有已授权的 Vault。',
+
     intro: '让 AI 客户端访问你选择的主机，无需在服务器安装组件。',
     running: '监听中', stopped: 'MCP 已关闭', newClient: '接入客户端',
     steps: ['选择服务器', '设置权限', '核对并接入'],
@@ -140,10 +146,10 @@ export const mcpAccessCopy = {
     quickPreconfigure: '预配置',
     quickDisconnect: '断开',
     quickConfirmDisconnect: '确认断开',
-    quickSuccessSummary: '已为 {count} 个 Agent 无损写入配置，刷新或重开对应 Agent 会话即可加载工具。',
+    quickSuccessSummary: '已更新 {count} 个 Agent 的授权，刷新或重开对应 Agent 会话即可加载工具。',
     quickNoDetected: '未自动检测到本机 Agent，可展开下方预配置，或切换到「自定义接入」。',
     quickUninstalledSummary: '未检测到 {count} 个本机 Agent',
-    quickRevokeCleanup: '断开时同步吊销令牌，并自动清理该 Agent 配置中的 ShellBeam 条目。',
+    quickRevokeCleanup: '更新或断开只影响当前 Vault。撤销最后一项授权时，才会吊销共享令牌并清理配置。',
     tabAgents: '本机 Agent',
     tabManual: '自定义接入',
     tabClients: '已授权',

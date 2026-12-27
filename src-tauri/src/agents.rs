@@ -163,9 +163,9 @@ pub fn detect_local_agents(settings: &McpSettings) -> Vec<DetectedLocalAgent> {
                     c.agent_id.as_deref() == Some(spec.id)
                         || configured_client_id
                             .as_deref()
-                            .is_some_and(|cid| cid == c.id)
+                            .is_some_and(|cid| cid == c.connection())
                 })
-                .map(|c| c.id.clone());
+                .map(|c| c.connection().to_owned());
 
             DetectedLocalAgent {
                 id: spec.id.to_string(),
@@ -186,12 +186,16 @@ fn inspect_configured_entry(path: &Path, format: McpConfigFormat) -> (bool, Opti
     let Ok(raw) = fs::read_to_string(path) else {
         return (false, None);
     };
+    inspect_entry(&raw, format)
+}
+
+fn inspect_entry(raw: &str, format: McpConfigFormat) -> (bool, Option<String>) {
     if raw.trim().is_empty() {
         return (false, None);
     }
     match format {
         McpConfigFormat::JsonMcpServers | McpConfigFormat::JsonMcpServersStdio => {
-            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
+            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(raw) else {
                 return (false, None);
             };
             let Some(entry) = root
@@ -204,7 +208,7 @@ fn inspect_configured_entry(path: &Path, format: McpConfigFormat) -> (bool, Opti
             (true, extract_client_id_from_json_entry(entry))
         }
         McpConfigFormat::OpenCodeJson => {
-            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
+            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(raw) else {
                 return (false, None);
             };
             let Some(entry) = root
@@ -216,7 +220,7 @@ fn inspect_configured_entry(path: &Path, format: McpConfigFormat) -> (bool, Opti
             };
             (true, extract_client_id_from_opencode_entry(entry))
         }
-        McpConfigFormat::CodexToml => inspect_codex_toml_entry(&raw),
+        McpConfigFormat::CodexToml => inspect_codex_toml_entry(raw),
     }
 }
 
@@ -554,12 +558,58 @@ fn inspect_codex_toml_entry(raw: &str) -> (bool, Option<String>) {
     (found, client_id)
 }
 
-/// Returns the ShellBeam client ID currently referenced by the agent's local MCP config, if any.
-pub fn read_configured_client_id(agent_id: &str) -> Option<String> {
+/// Check the installed credential before extending an existing authorization.
+/// Never include the raw token in detection results, IPC or errors.
+pub fn configured_credentials(agent_id: &str) -> Option<(String, Option<String>)> {
     let spec = find_agent(agent_id)?;
-    let path = resolve_config_path(agent_id)?;
-    let (_, client_id) = inspect_configured_entry(&path, spec.mcp_format);
-    client_id
+    let raw = fs::read_to_string(resolve_config_path(agent_id)?).ok()?;
+    let (_, id) = inspect_entry(&raw, spec.mcp_format);
+    Some((id?, token_hash_from_config(&raw, spec.mcp_format)))
+}
+
+fn token_hash_from_config(raw: &str, format: McpConfigFormat) -> Option<String> {
+    let token = match format {
+        McpConfigFormat::CodexToml => {
+            let mut in_env = false;
+            let mut state = TomlMultiline::None;
+            let mut token = None;
+            for line in raw.lines() {
+                let multiline = state != TomlMultiline::None;
+                advance_toml_multiline_state(line, &mut state);
+                if multiline {
+                    continue;
+                }
+                if let Some(path) = parse_toml_table_header(line) {
+                    in_env = path == ["mcp_servers", "shellbeam", "env"];
+                } else if in_env {
+                    let Some((key, value)) = strip_toml_inline_comment(line).split_once('=') else {
+                        continue;
+                    };
+                    if parse_toml_key_path(key.trim())? == ["SHELLBEAM_MCP_TOKEN"] {
+                        let value = value.trim();
+                        token = Some(
+                            value
+                                .strip_prefix('\'')
+                                .and_then(|v| v.strip_suffix('\''))
+                                .unwrap_or_else(|| value.trim_matches('"'))
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+            token?
+        }
+        _ => {
+            let root: Value = serde_json::from_str(raw).ok()?;
+            let env = if format == McpConfigFormat::OpenCodeJson {
+                &root["mcp"]["shellbeam"]["environment"]
+            } else {
+                &root["mcpServers"]["shellbeam"]["env"]
+            };
+            env["SHELLBEAM_MCP_TOKEN"].as_str()?.to_owned()
+        }
+    };
+    Some(crate::mcp::policy::digest(token))
 }
 
 /// Captures a snapshot of the agent's existing config bytes (or `None` if it does not exist yet)
@@ -1064,6 +1114,35 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn installed_grant_checks_the_shellbeam_token_in_each_config_format() {
+        let expected = Some(crate::mcp::policy::digest("shared"));
+        let codex = merge_codex_toml(
+            "[mcp_servers.other.env]\nSHELLBEAM_MCP_TOKEN = \"other\"\n",
+            "app",
+            &[],
+            "shared",
+        );
+        assert_eq!(
+            token_hash_from_config(&codex, McpConfigFormat::CodexToml),
+            expected
+        );
+        let json = r#"{"mcpServers":{"shellbeam":{"env":{"SHELLBEAM_MCP_TOKEN":"shared"}}}}"#;
+        assert_eq!(
+            token_hash_from_config(json, McpConfigFormat::JsonMcpServers),
+            expected
+        );
+        assert_eq!(
+            token_hash_from_config(json, McpConfigFormat::OpenCodeJson),
+            None
+        );
+        let open = r#"{"mcp":{"shellbeam":{"environment":{"SHELLBEAM_MCP_TOKEN":"shared"}}}}"#;
+        assert_eq!(
+            token_hash_from_config(open, McpConfigFormat::OpenCodeJson),
+            expected
+        );
     }
 
     #[test]

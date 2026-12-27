@@ -29,6 +29,7 @@ export const DEFAULT_MCP_PERMISSIONS: McpPermissions = {
 }
 
 export interface McpClient {
+  connectionId?: string
   id: string
   name: string
   agentId?: string
@@ -167,6 +168,7 @@ export async function connectMcpAgents(payload: {
 }
 
 export function createMcpClient(payload: {
+  existingConnectionId?: string
   name: string
   agentId?: string
   vaultId: string
@@ -175,7 +177,7 @@ export function createMcpClient(payload: {
   connectionIds?: Record<string, string[]>
   snippets?: { id: string; revision: string }[]
 }) {
-  return invoke<{ client: McpClient; configuration: McpConfiguration }>('mcp_create_client', { payload })
+  return invoke<{ client: McpClient; configuration: McpConfiguration } | { updated: true }>('mcp_create_client', { payload })
 }
 
 /** Content revision matches the native SHA-256 check; usage timestamps are irrelevant. */
