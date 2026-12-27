@@ -22,6 +22,8 @@ fn error_metadata(message: &str) -> (&'static str, bool, &'static str) {
             true,
             "Enable MCP in ShellBeam settings, then retry the request.",
         ),
+        "VAULT_ID_REQUIRED" => ("vault_id_required", false, "Call list_servers and specify the intended vaultId."),
+        "VAULT_NOT_AUTHORIZED" => ("vault_not_authorized", false, "Check the Vault grant in ShellBeam settings."),
         "VAULT_LOCKED" => (
             "vault_locked",
             true,
@@ -207,8 +209,29 @@ fn validate_schema(value: &Value, schema: &Value) -> bool {
     }
 }
 
+pub fn tools_for_grants(clients: &[Client]) -> Value {
+    let mut tools = definitions();
+    tools.retain(|tool| {
+        clients
+            .iter()
+            .any(|c| c.allows(tool["name"].as_str().unwrap()))
+    });
+    if clients.len() > 1 {
+        for tool in &mut tools {
+            if tool["name"] != "list_servers" {
+                tool["inputSchema"]["required"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("vaultId"));
+            }
+        }
+    }
+    json!({"tools":tools})
+}
+
+#[cfg(test)]
 pub fn tools(client: &Client) -> Value {
-    json!({"tools":definitions().into_iter().filter(|tool| client.allows(tool["name"].as_str().unwrap())).collect::<Vec<_>>()})
+    tools_for_grants(std::slice::from_ref(client))
 }
 
 fn alert_action_schema() -> Value {
@@ -264,7 +287,7 @@ fn definitions() -> Vec<Value> {
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
             "annotations":{"readOnlyHint":read,"destructiveHint":!read,"openWorldHint":true}}));
     };
-    add("list_servers", "List only authorized servers. No credentials are returned. Cached status may be stale; assess timestamps before use.",
+    add("list_servers", "List authorized servers across Vaults or filter by vaultId. Use the returned vaultId for subsequent calls. No credentials are returned. Cached status may be stale; assess timestamps before use.",
         json!({"offset":integer(0,100000),"limit":integer(1,100)}), vec![], true);
     add("get_workspace_snapshot", "Return one structured JSON snapshot for the authorized workspace: server identity, cached inventory, live monitor data, deployment records, Vault state and actionable warnings. Use this first instead of reading ShellBeam UI. Cached data remains available while the Vault is locked; no remote operation is started.",
         json!({"offset":integer(0,100000),"limit":integer(1,100)}), vec![], true);
@@ -338,6 +361,13 @@ fn definitions() -> Vec<Value> {
         ) {
             definition["inputSchema"] = alert_action_schema();
         }
+        let schema = &mut definition["inputSchema"];
+        schema["properties"]["vaultId"] = string(200);
+        if let Some(branches) = schema["oneOf"].as_array_mut() {
+            for branch in branches {
+                branch["properties"]["vaultId"] = string(200);
+            }
+        }
     }
     result
 }
@@ -379,6 +409,7 @@ mod tests {
 
     fn client_with_permissions(permissions: super::super::policy::Permissions) -> Client {
         Client {
+            connection_id: None,
             id: "client".into(),
             name: "Agent".into(),
             agent_id: None,

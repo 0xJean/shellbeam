@@ -52,6 +52,9 @@ pub struct SnippetGrant {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Client {
+    /// Stable stdio identity. Legacy rows use their grant id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,6 +102,10 @@ pub fn identity(host: &HostProfile) -> String {
 }
 
 impl Client {
+    pub fn connection(&self) -> &str {
+        self.connection_id.as_deref().unwrap_or(&self.id)
+    }
+
     pub fn public(&self) -> Self {
         let mut client = self.clone();
         client.token_hash = None;
@@ -145,7 +152,29 @@ impl Client {
     }
 }
 
-pub fn authenticate(settings: &Settings, id: &str, token: &str) -> Result<Client, String> {
+impl Settings {
+    // A fresh grant id prevents old jobs and in-flight rechecks from inheriting a new scope.
+    pub fn update_vault(&mut self, connection: &str, mut grant: Client) -> Result<(), String> {
+        let existing = self
+            .clients
+            .iter()
+            .find(|c| c.connection() == connection)
+            .ok_or("CLIENT_REVOKED")?;
+        grant.name.clone_from(&existing.name);
+        grant.agent_id.clone_from(&existing.agent_id);
+        grant.token_hash.clone_from(&existing.token_hash);
+        grant.connection_id = Some(connection.to_owned());
+        self.clients
+            .retain(|c| c.connection() != connection || c.vault_id != grant.vault_id);
+        if self.clients.len() >= 100 {
+            return Err("CLIENT_LIMIT_REACHED".into());
+        }
+        self.clients.push(grant);
+        Ok(())
+    }
+}
+
+pub fn authenticate(settings: &Settings, id: &str, token: &str) -> Result<Vec<Client>, String> {
     if !settings.enabled {
         return Err("MCP_DISABLED".into());
     }
@@ -156,7 +185,7 @@ pub fn authenticate(settings: &Settings, id: &str, token: &str) -> Result<Client
     let client = settings
         .clients
         .iter()
-        .find(|client| client.id == id)
+        .find(|client| client.connection() == id)
         .ok_or("UNAUTHORIZED")?;
     let expected = client.token_hash.as_deref().unwrap_or("");
     // Compare fixed-length hashes without an early-exit prefix comparison.
@@ -167,7 +196,12 @@ pub fn authenticate(settings: &Settings, id: &str, token: &str) -> Result<Client
     if expected.len() != hash.len() || difference != 0 {
         return Err("UNAUTHORIZED".into());
     }
-    Ok(client.clone())
+    Ok(settings
+        .clients
+        .iter()
+        .filter(|c| c.connection() == id && c.token_hash == client.token_hash)
+        .cloned()
+        .collect())
 }
 
 #[cfg(test)]
@@ -205,6 +239,7 @@ mod tests {
 
     fn client() -> Client {
         Client {
+            connection_id: None,
             id: "a".into(),
             name: "Agent".into(),
             agent_id: None,

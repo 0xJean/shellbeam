@@ -310,6 +310,7 @@ mod tests {
     }
     fn client(id: &str) -> Client {
         Client {
+            connection_id: None,
             id: id.into(),
             name: id.into(),
             agent_id: None,

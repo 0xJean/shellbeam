@@ -55,7 +55,26 @@ This is not a remote web connector; it requires the local desktop application.
 Each desktop client should receive a separate authorization so it can be audited
 and revoked independently. Changing the format tab only reformats the current
 one-time configuration; it does not issue a token or change permissions.
-ShellBeam never edits external client configuration files automatically.
+Custom setup leaves external files untouched. Quick connect installs the local
+agent configuration and reuses its token when syncing another Vault.
+
+### Multiple Vaults on one connection
+
+Switch to the desired Vault. In Custom setup select an existing MCP connection,
+choose hosts, accounts, snippets and permissions, then save Vault access. This
+replaces only that Vault’s grant. Quick connect uses the active Vault and preset.
+Refresh the agent’s tool list after changing grants. Anyone holding the token
+can use all its grants. Revoke individual rows in Authorized clients. Removing
+the final row invalidates the token.
+
+Call `list_servers` without a filter for a paged list across Vaults. Check
+`vaults` for permissions, lock state and unavailable Vaults. Use each server’s
+`vaultId` with its `hostId`, even when names match. With multiple grants all
+other calls require `vaultId`, including snapshots, snippets and job lookups.
+Single-Vault configurations continue to work without it. Capabilities shown by
+`tools/list` are checked again against the selected grant. Locked Vaults retain
+cached observations. Replacing a grant creates a new job and deployment scope,
+so reconcile outstanding writes before changing access.
 
 The generated configuration replaces the editable form. Finishing discards the
 one-time token and resets the next draft to no hosts and no optional permissions;

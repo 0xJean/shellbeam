@@ -75,6 +75,10 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
   const [snippets, setSnippets] = useState<Array<SnippetEntry & { revision: string }>>([])
   const [snippetIds, setSnippetIds] = useState<string[]>([])
   const [permissions, setPermissions] = useState<McpPermissions>({ ...DEFAULT_MCP_PERMISSIONS })
+  const { vaults = [] } = useVault()
+  const vaultName = (id: string) => vaults.find(v => v.id === id)?.name ?? id
+  const [existing, setExisting] = useState('')
+  const connections = new Map(status?.clients.map(client => [client.connectionId ?? client.id, client.name]))
   const [name, setName] = useState('')
   const [target, setTarget] = useState<McpClientTarget>('codex')
   const [generated, setGenerated] = useState<{ clientId: string; configuration: McpConfiguration } | null>(null)
@@ -181,8 +185,10 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
     [installedAgents],
   )
   const connectedAgentCount = useMemo(
-    () => detectedAgents.filter(agent => Boolean(agent.activeClientId && agent.mcpConfigured)).length,
-    [detectedAgents],
+    () => detectedAgents.filter(agent => agent.activeClientId && agent.mcpConfigured && status?.clients.some(
+      client => (client.connectionId ?? client.id) === agent.activeClientId && client.vaultId === activeVaultId,
+    )).length,
+    [detectedAgents, status, activeVaultId],
   )
   const hasLocalAgents = detectedAgents.length > 0
   const activeTab: McpViewTab = chosenTab ?? (hasLocalAgents ? 'agents' : 'manual')
@@ -219,11 +225,17 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
     setQuickResults(null)
     setDiagnostic('')
     await action(async () => {
-      const result = await createMcpClient({ name: name.trim(), vaultId: activeVaultId, hostIds, permissions,
+      const result = await createMcpClient({ ...(existing && { existingConnectionId: existing }), name: name.trim(), vaultId: activeVaultId, hostIds, permissions,
         connectionIds: Object.fromEntries(hostIds.map(id => [id, connectionIds[id] ?? []])),
         snippets: sharingSnippets ? snippets.filter(row => snippetIds.includes(row.id)).map(({ id, revision }) => ({ id, revision })) : [],
       })
       if (version !== generation.current.value) return
+      if ('updated' in result) {
+        setExisting('')
+        discardConfiguration()
+        setChosenTab('clients')
+        return
+      }
       setGenerated({ clientId: result.client.id, configuration: result.configuration })
       setCopied(false)
     })
@@ -262,12 +274,12 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
   const accountCount = selectedHosts.reduce((total, host) => total + (connectionIds[host.id]?.length ?? 0), 0)
   const remote = permissions.refresh || permissions.inspect || permissions.readFiles || permissions.writeFiles || permissions.execute || permissions.runSnippets
   const nameTooLong = new TextEncoder().encode(name.trim()).length > 100
-  const validScope = !loadingHosts && !!name.trim() && !nameTooLong && hostIds.length > 0 && hostIds.length <= 100 && selectedHosts.length === hostIds.length
+  const validScope = !loadingHosts && !!name.trim() && (!existing || connections.has(existing)) && !nameTooLong && hostIds.length > 0 && hostIds.length <= 100 && selectedHosts.length === hostIds.length
   const validPermissions = (!remote || accountCount > 0) && (!sharingSnippets || (snippetIds.length > 0 && snippetIds.length <= 100 && snippetIds.every(id => snippets.some(row => row.id === id))))
   const selectedPermissions = (Object.keys(c.permission) as Array<keyof McpPermissions>).filter(key => permissions[key])
   const disabled = busy || testing
   const v = aiMcpSettingsCopy[locale]
-  const typeSelector = <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-950)] p-1" role="group" aria-label={t('mcp.clientType')}>
+  const typeSelector = existing ? null : <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-[color:var(--workspace-border-soft)] bg-[var(--workspace-surface-950)] p-1" role="group" aria-label={t('mcp.clientType')}>
     {(['codex', 'claude', 'generic'] as const).map(clientTarget => <button key={clientTarget} type="button" disabled={disabled} aria-pressed={target === clientTarget} onClick={() => { setTarget(clientTarget); setCopied(false) }}
       className={cn('rounded-md px-3 py-1.5 text-xs transition-colors disabled:opacity-50', target === clientTarget ? 'bg-[var(--workspace-surface-800)] font-semibold text-[var(--workspace-text-strong)]' : 'text-[var(--workspace-text-muted)] hover:text-[var(--workspace-text-strong)]')}>{t(`mcp.target.${clientTarget}`)}</button>)}
   </div>
@@ -281,7 +293,7 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
     </ul>
   </div>
   const reviewSummary = <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-xs">
-    <dt className="text-[var(--workspace-text-subtle)]">{v.clientLabel}</dt><dd className="break-words text-[var(--workspace-text-strong)]">{name} · {t(`mcp.target.${target}`)}</dd>
+    <dt className="text-[var(--workspace-text-subtle)]">{v.clientLabel}</dt><dd className="break-words text-[var(--workspace-text-strong)]">{name} · {vaultName(activeVaultId)} · {existing || t(`mcp.target.${target}`)}</dd>
     <dt className="text-[var(--workspace-text-subtle)]">{v.hostsLabel}</dt><dd className="text-[var(--workspace-text-strong)]">{fill(v.hostsSummary, { hosts: hostIds.length, accounts: accountCount })}</dd>
     <dt className="text-[var(--workspace-text-subtle)]">{v.capabilitiesLabel}</dt><dd className="flex flex-wrap gap-1.5">{selectedPermissions.length ? selectedPermissions.map(key => chip(c.permission[key][0], key)) : <span className="text-[var(--workspace-text)]">{c.noExtra}</span>}</dd>
     {sharingSnippets && <><dt className="text-[var(--workspace-text-subtle)]">{v.snippetsLabel}</dt><dd className="text-[var(--workspace-text-strong)]">{fill(v.snippetsSummary, { count: snippetIds.length })}</dd></>}
@@ -289,8 +301,9 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
   const stepState = (index: number) => generated || index < step ? 'done' : index === step ? 'current' : 'todo'
 
   const renderAgentRow = (agent: DetectedLocalAgent) => {
-    const isConnected = Boolean(agent.activeClientId && agent.mcpConfigured)
-    const activeClientId = agent.activeClientId
+    const grants = status?.clients.filter(client => (client.connectionId ?? client.id) === agent.activeClientId)
+    const activeClientId = grants?.length ? grants.find(client => client.vaultId === activeVaultId)?.id : agent.activeClientId
+    const isConnected = Boolean(activeClientId && agent.mcpConfigured)
     const confirmingDisconnect = Boolean(activeClientId && revokeId === activeClientId)
     return (
       <div key={agent.id} data-testid={`mcp-agent-row-${agent.id}`} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
@@ -376,10 +389,21 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
       <div className="p-4">
         {!generated && step === 0 && <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
           <div className="min-w-0 space-y-4">
-            <label data-tour="mcp-client" className="block text-xs font-medium text-[var(--workspace-text)]">{t('mcp.clientName')}<Input className="mt-1.5" value={name} maxLength={100} disabled={disabled} placeholder={t('mcp.clientPlaceholder')} onChange={event => setName(event.target.value)} /></label>
+            {connections.size > 0 && <label className="block text-xs text-[var(--workspace-text)]">{c.connection}
+              <select className="mt-1 w-full rounded-md border bg-[var(--workspace-surface-950)] p-2" disabled={disabled} value={existing} onChange={event => {
+                const id = event.target.value
+                setExisting(id)
+                setName(connections.get(id) ?? '')
+              }}>
+                <option value="">{c.newConnection}</option>
+                {Array.from(connections, ([id, label]) => <option key={id} value={id}>{label} · {id.slice(0, 8)}</option>)}
+              </select>
+            </label>}
+            {existing && note(c.sharedToken, AlertTriangle, 'warn')}
+            <label data-tour="mcp-client" className="block text-xs font-medium text-[var(--workspace-text)]">{t('mcp.clientName')}<Input className="mt-1.5" value={name} maxLength={100} disabled={disabled || !!existing} placeholder={t('mcp.clientPlaceholder')} onChange={event => setName(event.target.value)} /></label>
             <p className="-mt-2.5 text-xs text-[var(--workspace-text-subtle)]">{v.nameLimit}</p>
             {nameTooLong && <p role="alert" className="text-xs text-[var(--workspace-status-bad-text)]">{c.nameTooLong}</p>}
-            <div><p className="mb-1.5 text-xs font-medium text-[var(--workspace-text)]">{v.clientType}</p>{typeSelector}</div>
+            {!existing && <div><p className="mb-1.5 text-xs font-medium text-[var(--workspace-text)]">{v.clientType}</p>{typeSelector}</div>}
             <div className="space-y-2">{note(v.hostNote)}{note(v.monitorNote, Eye)}</div>
           </div>
           <McpHostPicker hosts={hosts} selection={selection} onChange={setSelection} disabled={disabled} loading={loadingHosts} />
@@ -421,8 +445,8 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
             {sharingSnippets && <ul className="space-y-1 text-xs">{snippets.filter(row => snippetIds.includes(row.id)).map(row => <li key={row.id}><details><summary className="cursor-pointer text-[var(--workspace-text)]">{row.name}</summary><pre className="mt-2 whitespace-pre-wrap break-all rounded bg-[var(--workspace-surface-950)] p-2 font-mono">{row.command}</pre><p className="mt-1 break-all font-mono text-[var(--workspace-text-muted)]">SHA-256: {row.revision}</p></details></li>)}</ul>}
           </div>
           <div className="min-w-0 space-y-3">
-            <div><p className="mb-1.5 text-xs font-medium text-[var(--workspace-text)]">{v.clientType}</p>{typeSelector}</div>
-            {note(c.reviewHint)}
+            {!existing && <div><p className="mb-1.5 text-xs font-medium text-[var(--workspace-text)]">{v.clientType}</p>{typeSelector}</div>}
+            {existing ? note(c.sharedToken, AlertTriangle, 'warn') : note(c.reviewHint)}
             <div className="space-y-1 text-xs leading-relaxed text-[var(--workspace-status-warn-text)]"><p>{c.reviewScope} {c.staleScope}</p><p>{c.dataWarning}</p></div>
             {permissions.execute && <p className="rounded-lg bg-[var(--workspace-status-warn-bg)] p-3 text-xs text-[var(--workspace-status-warn-text)]">{c.commandWarning}</p>}
             {permissions.manageAlerts && <p className="text-xs text-[var(--workspace-text-muted)]">{c.permission.manageAlerts[1]}</p>}
@@ -451,7 +475,7 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
         {generated ? <span /> : <div className="flex flex-wrap items-center gap-3">{step > 0 && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setStep(step - 1)}><ArrowLeft aria-hidden className="mr-1 h-3 w-3" />{c.back}</Button>}<p className="text-xs text-[var(--workspace-text-muted)]">{c.selected} {hostIds.length} · {selectedPermissions.length ? `${c.capabilities} ${selectedPermissions.length}` : c.cacheOnly}</p></div>}
         {generated ? <Button size="sm" onClick={discardConfiguration}>{c.done}</Button>
           : step < 2 ? <Button size="sm" disabled={disabled || !validScope || (step === 1 && !validPermissions)} onClick={() => setStep(step + 1)}>{step === 0 ? c.next : c.review}<ChevronRight aria-hidden className="ml-1 h-3 w-3" /></Button>
-          : <Button data-tour="mcp-create" size="sm" disabled={disabled || !validScope || !validPermissions} onClick={() => void create()}>{t('mcp.create')}</Button>}
+          : <Button data-tour="mcp-create" size="sm" disabled={disabled || !validScope || !validPermissions} onClick={() => void create()}>{existing ? c.saveScope : t('mcp.create')}</Button>}
       </div>
     </div>
   )
@@ -464,7 +488,7 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
       </div>
       {!status.clients.length && <p className="px-4 py-4 text-xs text-[var(--workspace-text-muted)]">{t('mcp.noClients')}</p>}
       <div className="divide-y divide-[color:var(--workspace-border-soft)]">{status.clients.map(client => <div key={client.id} className="px-4 py-3">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-2.5">{client.agentId ? <AIProviderLogo brand={client.agentId as AIBrandId} className="mt-0.5 h-4 w-4 shrink-0 text-[var(--workspace-text-strong)]" /> : <Bot aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-[var(--workspace-text-muted)]" />}<div className="min-w-0"><p className="break-words text-sm font-medium text-[var(--workspace-text-strong)]">{client.name}</p><p className="mt-0.5 text-xs text-[var(--workspace-text-muted)]">{client.hosts.length} {c.hosts} · {status.audit.some(entry => entry.clientId === client.id && entry.outcome === 'accepted') ? c.observed : c.waiting}</p></div></div><div className="flex gap-2">{revokeId === client.id && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRevokeId(null)}>{c.cancel}</Button>}<Button size="sm" variant="ghost" className={cn(revokeId === client.id && 'bg-[var(--workspace-status-bad-bg)] text-[var(--workspace-status-bad-text)]')} disabled={busy} onClick={() => { if (revokeId !== client.id) { setRevokeId(client.id); return } void action(async () => { await revokeMcpClient(client.id); setRevokeId(null); if (generated?.clientId === client.id) discardConfiguration() }) }}>{t(revokeId === client.id ? 'mcp.confirmRevoke' : 'mcp.revoke')}</Button></div></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-2.5">{client.agentId ? <AIProviderLogo brand={client.agentId as AIBrandId} className="mt-0.5 h-4 w-4 shrink-0 text-[var(--workspace-text-strong)]" /> : <Bot aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-[var(--workspace-text-muted)]" />}<div className="min-w-0"><p className="break-words text-sm font-medium text-[var(--workspace-text-strong)]"><span>{client.name}</span> · {vaultName(client.vaultId)} · {(client.connectionId ?? client.id).slice(0, 8)}</p><p className="mt-0.5 text-xs text-[var(--workspace-text-muted)]">{client.hosts.length} {c.hosts} · {status.audit.some(entry => entry.clientId === client.id && entry.outcome === 'accepted') ? c.observed : c.waiting}</p></div></div><div className="flex gap-2">{revokeId === client.id && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRevokeId(null)}>{c.cancel}</Button>}<Button size="sm" variant="ghost" className={cn(revokeId === client.id && 'bg-[var(--workspace-status-bad-bg)] text-[var(--workspace-status-bad-text)]')} disabled={busy} onClick={() => { if (revokeId !== client.id) { setRevokeId(client.id); return } void action(async () => { await revokeMcpClient(client.id); setRevokeId(null); if (generated?.clientId === client.id) discardConfiguration() }) }}>{t(revokeId === client.id ? 'mcp.confirmRevoke' : 'mcp.revoke')}</Button></div></div>
         {revokeId === client.id && <p className="mt-2 text-xs text-[var(--workspace-status-warn-text)]">{c.revokeHint}</p>}
         <details className="ml-6 mt-2 text-xs text-[var(--workspace-text-muted)]"><summary className="cursor-pointer">{c.clientDetails}</summary>
           <dl className="mt-2 grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
@@ -670,7 +694,7 @@ function McpAccessForm({ activeVaultId, initialTab }: { activeVaultId: string; i
             )}
 
             <div className="border-t border-[color:var(--workspace-border-soft)] px-4 py-2">
-              <p className="text-[11px] text-[var(--workspace-text-subtle)]">{c.quickRevokeCleanup}</p>
+              <p className="text-[11px] text-[var(--workspace-text-subtle)]">{vaultName(activeVaultId)} · {c.quickRevokeCleanup} {c.sharedToken}</p>
             </div>
           </div>
         )}

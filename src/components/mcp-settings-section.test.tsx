@@ -81,6 +81,25 @@ describe('MCP settings', () => {
     expect(screen.queryByLabelText('Late snippet')).not.toBeInTheDocument()
   })
 
+  it('adds the active Vault to an existing token without displaying a new configuration', async () => {
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === 'mcp_status') return { enabled: true, running: true, desktopSupported: true,
+        clients: [{ ...client, connectionId: 'shared', vaultId: 'vault-b' }], activeOperations: 0, audit: [] }
+      if (command === 'list_hosts') return [host]
+      if (command === 'mcp_create_client') return { updated: true }
+    })
+    render(<McpSettingsSection />)
+    fireEvent.change(await screen.findByLabelText(c.connection), { target: { value: 'shared' } })
+    fireEvent.click(await screen.findByLabelText('Dev Server'))
+    fireEvent.click(screen.getByRole('button', { name: c.next }))
+    fireEvent.click(screen.getByRole('button', { name: c.review }))
+    fireEvent.click(screen.getByRole('button', { name: c.saveScope }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('mcp_create_client', { payload: expect.objectContaining({
+      existingConnectionId: 'shared', vaultId: 'vault-a', hostIds: ['h1'], permissions: DEFAULT_MCP_PERMISSIONS,
+    }) }))
+    expect(screen.queryByLabelText('MCP client configuration')).not.toBeInTheDocument()
+  })
+
   it('starts disabled without granting any remote permissions or selecting servers', async () => {
     render(<McpSettingsSection />)
     await screen.findByText('Dev Server')
